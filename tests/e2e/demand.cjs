@@ -76,7 +76,7 @@ const card = (pg, id) => pg.locator(`.dcard[data-note="${id}"]`);
   ok(/3 needed · 1 planned/.test(await card(pg, 'nT').textContent()) && /Partly planned/.test(await card(pg, 'nT').textContent()), 'partly planned "3 needed · 1 planned" (no stages set: the output task is the last stage, so the quality-testing job is not counted)');
   ok(/4 needed · 4 planned/.test(await card(pg, 'nM').textContent()) && /Fully planned/.test(await card(pg, 'nM').textContent()), 'fully planned "4 needed · 4 planned"');
   ok(await pg.locator('details.dsec .dcard[data-note="nP"]').count() === 1, 'units done on the linked job ≥ needed → Done automatically');
-  ok(/⚠ Planned too late — /.test(await card(pg, 'nL').textContent()), '"⚠ Planned too late — <day>" when a linked job finishes after the needed-by date');
+  ok(/⚠ Planned too late: finishes /.test(await card(pg, 'nL').textContent()), '"⚠ Planned too late — <day>" when a linked job finishes after the needed-by date');
   ok(await card(pg, 'nM').evaluate((e) => Number(getComputedStyle(e).opacity) < 1) && await card(pg, 'nQ').evaluate((e) => getComputedStyle(e).opacity === '1'), 'fully planned notes faded; open ones stand out');
   // ---- card layout (order) + due words + comment
   const order = await card(pg, 'nQ').evaluate((e) => [...e.children].map((c) => c.className.split(' ')[0]));

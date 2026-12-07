@@ -1038,6 +1038,12 @@ button.hours-tag { cursor: pointer; }
 .timing-summary { display: flex; flex-direction: column; gap: .3rem; padding: .5rem .65rem; border-radius: 10px; background: var(--card-2); border: 1px solid var(--line); }
 .ts-line { margin: 0; font-size: .86rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .ts-ok { color: var(--ok); } .ts-warn { color: var(--amber); } .ts-ot { color: var(--coral); } .ts-multi { color: var(--amber); }
+/* parts list in the job form: "Part 2 · Wed 16 Dec 13:00 to 16:30 · × [3]" (share editable) */
+.ts-parts { list-style: none; padding: 0; margin: .35rem 0; font-size: .84rem; font-variant-numeric: tabular-nums; }
+.ts-parts li { margin: .2rem 0; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+.ts-parts .part-share { display: inline-flex; align-items: center; gap: .25rem; white-space: nowrap; }
+.ts-parts .share-inp { width: 4.2rem; min-width: 0; padding: .15rem .4rem; min-height: 0; font-size: .84rem; }
+.ts-parts .share-inp.is-set { border-color: var(--brand); font-weight: 650; }
 .ts-end { margin: 0; font-size: .8rem; color: var(--ink-2); font-weight: 600; }
 .ts-parts { margin: 0; padding-left: 1.1rem; font-size: .82rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .ts-actions { display: flex; flex-wrap: wrap; gap: .35rem; }

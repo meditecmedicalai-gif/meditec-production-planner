@@ -78,7 +78,7 @@ async function loadShellData() {
 
 // ---------------------------------------------------------------- shell
 function logo(cls) {
-  const img = h('img', { class: cls, src: LOGO, alt: 'Meditec — Enhancing patient care' });
+  const img = h('img', { class: cls, src: LOGO, alt: 'Meditec: Enhancing patient care' });
   img.addEventListener('error', () => img.closest('.brand, .login-brandmark')?.classList.add('no-logo'));
   return img;
 }
@@ -96,7 +96,7 @@ function sidebar(path) {
   const name = auth.profile?.full_name || auth.session?.user.email;
   const hours = workingHours
     ? h('div', { class: 'hours', title: `${workingHours.name || 'Standard'} hours (Settings → Work patterns). Each person can have their own.` },
-        h('b', {}, `${hhmm(workingHours.work_start)}–${hhmm(workingHours.work_end)}`),
+        h('b', {}, `${hhmm(workingHours.work_start)} to ${hhmm(workingHours.work_end)}`),
         workingHours.break_minutes !== 0 && workingHours.break_time ? ` · Break ${hhmm(workingHours.break_time)}` : '',
         workingHours.lunch_minutes !== 0 && workingHours.lunch_time ? ` · Lunch ${hhmm(workingHours.lunch_time)}` : '')
     : null;

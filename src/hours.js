@@ -98,7 +98,7 @@ export function makeHours({ patterns = [], patternDays = [], personPatterns = []
 }
 
 /** "08:30–16:30" */
-export const hoursText = (h) => (h?.works ? `${fmtMin(toMin(h.work_start))}–${fmtMin(toMin(h.work_end))}` : 'Not working');
+export const hoursText = (h) => (h?.works ? `${fmtMin(toMin(h.work_start))} to ${fmtMin(toMin(h.work_end))}` : 'Not working');
 /** "08:30–16:30 · break 10:30 (15m) · lunch 12:30 (30m)" */
 export function hoursLong(h) {
   if (!h?.works) return 'Not working';
@@ -125,7 +125,7 @@ export function patternSummary(days) {
   const short = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const byDow = new Map(days.map((d) => [d.weekday, d]));
   const key = (d) => (!d || !d.works ? 'off'
-    : `${fmtMin(toMin(d.start_time))}–${fmtMin(toMin(d.end_time))}`
+    : `${fmtMin(toMin(d.start_time))} to ${fmtMin(toMin(d.end_time))}`
       + (d.break_minutes ? ` · break ${fmtMin(toMin(d.break_time))}` : '') + (d.lunch_minutes ? ` · lunch ${fmtMin(toMin(d.lunch_time))}` : ''));
   const groups = [];
   for (let w = 1; w <= 7; w++) {
@@ -133,5 +133,5 @@ export function patternSummary(days) {
     const last = groups.at(-1);
     if (last && last.k === k) last.to = w; else groups.push({ k, from: w, to: w });
   }
-  return groups.map((g) => `${short[g.from - 1]}${g.to > g.from ? `–${short[g.to - 1]}` : ''} ${g.k === 'off' ? 'off' : g.k}`).join('  ·  ');
+  return groups.map((g) => `${short[g.from - 1]}${g.to > g.from ? ` to ${short[g.to - 1]}` : ''} ${g.k === 'off' ? 'off' : g.k}`).join('  ·  ');
 }

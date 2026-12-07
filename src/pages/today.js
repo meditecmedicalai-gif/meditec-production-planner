@@ -2,6 +2,7 @@ import {
   Chart, BarController, BarElement, DoughnutController, ArcElement, LineController, LineElement,
   PointElement, CategoryScale, LinearScale, Tooltip, Filler,
 } from 'chart.js';
+import { countsQty, shownQty, qtyText } from '../quantity.js';
 import { h, mount, reportError, loading, avatar, countUp, enableTips, hhmm } from '../ui.js';
 import { supabase } from '../supabase.js';
 import { auth } from '../auth.js';
@@ -225,8 +226,8 @@ export async function renderToday(main) {
   const sentence = h('p', { class: 'big' },
     num(planned), ` pump${planned === 1 ? '' : 's'} planned this week. `,
     !needed ? 'Nothing due by Friday.'
-      : toPlan > 0 ? [num(needed), ' needed by Friday — ', num(toPlan, 'short'), ' still to plan', worst?.total.toPlan > 0 ? [' (mostly ', h('b', {}, worst.model.name), ')'] : '', '.']
-        : [num(needed), ' needed by Friday — ', h('span', { class: 'num ok' }, 'all planned'), ' ✓']);
+      : toPlan > 0 ? [num(needed), ' needed by Friday: ', num(toPlan, 'short'), ' still to plan', worst?.total.toPlan > 0 ? [' (mostly ', h('b', {}, worst.model.name), ')'] : '', '.']
+        : [num(needed), ' needed by Friday: ', h('span', { class: 'num ok' }, 'all planned'), ' ✓']);
   const doneDue = summary.grand.done; const toDoDue = summary.grand.toDo;
   const facts = h('div', { class: 'facts' },
     needed ? h('span', { class: 'fact-progress' }, h('b', { class: 'ok' }, String(doneDue)), ' completed · ', h('b', {}, String(toDoDue)), ' still to do by Friday') : null,
@@ -247,7 +248,7 @@ export async function renderToday(main) {
   // ---------------------------------------------------------------- most urgent demand
   const urgent = (demand.demand?.items || []).filter((x) => x.state.status === 'open' || x.state.status === 'partly' || x.state.tooLate).slice(0, 5);
   const feedCard = h('section', { class: 'card urgent-demand' },
-    h('div', { class: 'card-head' }, h('h2', {}, 'Demand — most urgent'), h('a', { class: 'link small', href: '#/demand' }, 'All demand →')),
+    h('div', { class: 'card-head' }, h('h2', {}, 'Demand: most urgent'), h('a', { class: 'link small', href: '#/demand' }, 'All demand →')),
     h('p', { class: 'sub' }, 'Not yet fully planned (or planned too late), most urgent first'),
     urgent.length
       ? h('ul', { class: 'dc-rows' }, urgent.map((x) => noteCard(x, demand.demand, { compact: true, onChanged: () => renderToday(currentMain) })))
@@ -276,7 +277,7 @@ export async function renderToday(main) {
   const outputTask = new Set(week.tasks.filter((t) => t.counts_as_output).map((t) => t.id));
   const trendVals = trendWeeks.map((m) => {
     const a = toISO(m); const b = toISO(addDays(m, 4));
-    return trendRows.data.filter((r) => r.work_date >= a && r.work_date <= b && outputTask.has(r.task_id) && !r.part_of).reduce((t, r) => t + (r.qty_target || 0), 0);
+    return trendRows.data.filter((r) => r.work_date >= a && r.work_date <= b && outputTask.has(r.task_id) && countsQty(r)).reduce((t, r) => t + (shownQty(r) || 0), 0);
   });
   const trendCanvas = h('canvas', { 'aria-label': 'Planned units over the last eight weeks', role: 'img' });
   const trendCard = h('section', { class: 'card' },
@@ -320,7 +321,7 @@ export async function renderToday(main) {
           const fillEl = h('span', { class: 'ta-fill' });
           const nowEl = h('b', {}, '0');
           areaRows.set(a.area.id, { fillEl, nowEl, max: a.max, sequential: a.sequential });
-          const span = (x) => `${fmtClock(x[0])}–${fmtClock(x[1])}`;
+          const span = (x) => `${fmtClock(x[0])} to ${fmtClock(x[1])}`;
           if (a.sequential) {
             return h('a', { class: 'ta-row', href: `#/planner?view=day&day=${todayISO}` },
               h('div', { class: 'ta-head' }, h('span', {}, a.label), h('span', {}, nowEl)),
@@ -454,7 +455,7 @@ export async function renderToday(main) {
     clock.textContent = fmtMin(m); clock2.textContent = fmtMin(m);
     fill.style.width = `${pct(m)}%`; blip.style.left = `${pct(m)}%`;
     let t;
-    if (weekend && myDayOff) t = 'No shift today — enjoy the weekend';
+    if (weekend && myDayOff) t = 'No shift today: enjoy the weekend';
     else if (myDayOff) t = me ? 'Not a working day for you' : 'Not a standard working day';
     else if (m < ws) t = `Shift starts in ${dur(ws - m)}`;
     else if (m >= we) t = 'Shift finished';
@@ -501,7 +502,7 @@ function todayTimeline({ now, todayISO, hours, weekend }) {
 
   const people = now.people.filter((p) => p.active);
   if (weekend || !people.length) {
-    card.append(h('p', { class: 'tl-empty' }, weekend ? 'It’s the weekend — the timeline shows working days.' : 'No team members yet.'));
+    card.append(h('p', { class: 'tl-empty' }, weekend ? 'It’s the weekend: the timeline shows working days.' : 'No team members yet.'));
     return { card, placeNow: () => {} };
   }
   card.append(h('p', { class: 'sub' }, 'Hover a job for details · the red line is now'));
@@ -518,7 +519,7 @@ function todayTimeline({ now, todayISO, hours, weekend }) {
     const tl = timeLabel(a, todayISO);
     const tip = [
       [now.pump(a), type?.name, task?.name].filter(Boolean).join(' · '),
-      a.qty_target != null ? `Quantity: ${a.qty_target}` : null,
+      a.qty_target != null ? `Quantity: ${qtyText(a)}` : null,
       tl || (extraCls.includes('untimed') ? 'No set time' : null),
       extraCls.includes('bgjob') ? '⏱ Runs in the background' : null,
       a.equipment_id ? `Equipment: ${now.equipmentLabel ? now.equipmentLabel(a.equipment_id) : now.equipmentById.get(a.equipment_id)?.name}` : null,
@@ -612,7 +613,7 @@ function whoIsFree({ now, todayISO, weekend }) {
   const laterCard = h('section', { class: 'card later-card', 'aria-label': 'Free later today' },
     h('h2', {}, 'Free later today'), h('p', { class: 'sub' }, 'Each person’s next free slot'), laterList);
   if (weekend || !people.length) {
-    const msg = weekend ? 'It’s the weekend — no shift today.' : 'No team members yet.';
+    const msg = weekend ? 'It’s the weekend: no shift today.' : 'No team members yet.';
     list.append(h('li', { class: 'muted' }, msg)); laterList.append(h('li', { class: 'muted' }, msg));
     return { whoCard, laterCard, update: () => {} };
   }
@@ -633,7 +634,7 @@ function whoIsFree({ now, todayISO, weekend }) {
       } else if (x.kind === 'break') { label = x.label === 'Lunch' ? 'On lunch' : 'On break'; detail = `until ${fmtClock(x.until)}`; }
       else if (x.kind === 'busy' && now.taskById.get(x.job.task_id)?.category === 'office') {
         // "Office — Meetings until 11:30"
-        label = 'Office'; detail = `${jobText(now, x.job).replace(/^Office — /, '')} until ${fmtClock(x.until)}${x.more ? ` · +${x.more} more` : ''}`;
+        label = 'Office'; detail = `${jobText(now, x.job).replace(/^Office: /, '')} until ${fmtClock(x.until)}${x.more ? ` · +${x.more} more` : ''}`;
       } else if (x.kind === 'busy') { label = 'Busy'; detail = [jobText(now, x.job), `until ${fmtClock(x.until)}`, x.more ? `+${x.more} more` : null].filter(Boolean).join(' · '); }
       else { label = 'Free'; detail = `until ${fmtClock(x.until)}`; }
       return h('li', { class: `who who-${x.kind}`, 'data-person': p.id },
@@ -646,7 +647,7 @@ function whoIsFree({ now, todayISO, weekend }) {
       .sort((a, b) => (a.slot ? a.slot[0] : 1e9) - (b.slot ? b.slot[0] : 1e9) || a.p.name.localeCompare(b.p.name));
     mount(laterList, later.length ? later.map(({ p, slot }) => h('li', { class: `later ${slot ? '' : 'none'}` },
       h('span', { class: 'who-name' }, p.name),
-      slot ? [h('b', { class: 'later-time' }, `${slot[0] <= m ? 'now' : fmtClock(slot[0])}–${fmtClock(slot[1])}`), h('span', { class: 'muted small' }, ` ${fmtDur(slot[1] - Math.max(slot[0], m))}`)]
+      slot ? [h('b', { class: 'later-time' }, `${slot[0] <= m ? 'now' : fmtClock(slot[0])} to ${fmtClock(slot[1])}`), h('span', { class: 'muted small' }, ` ${fmtDur(slot[1] - Math.max(slot[0], m))}`)]
         : h('span', { class: 'muted small' }, 'No free time left today'))) : h('li', { class: 'muted' }, 'Nobody is working today.'));
   };
   update(nowMinutes());

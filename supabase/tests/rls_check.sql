@@ -7,7 +7,7 @@
 -- The whole check is ONE statement. At the end it deliberately stops
 -- with an "error" whose message is the report:
 --
---     RLS CHECK FINISHED: 183 passed, 0 failed ...
+--     RLS CHECK FINISHED: 191 passed, 0 failed ...
 --
 -- Raising that error is what undoes every bit of test data, so nothing
 -- is left behind. Every line should start with PASS.
@@ -278,6 +278,28 @@ begin
       then 'FAIL  setup   "Continued parts" setting missing — run migration 015'
     else format('PASS  setup   "Continued parts": %s',
       coalesce((select case continued_parts when 'block' then 'one block per day' else 'fill free gaps' end from public.app_settings where id = 1), 'fill free gaps (default)')) end;
+  -- 016: quantity across parts ("Quantity is": spread / all at once; each part's share)
+  select count(*) into n from information_schema.columns
+   where table_schema = 'public' and table_name = 'assignments' and column_name in ('qty_mode', 'part_qty');
+  if n < 2 then
+    res := res || 'FAIL  setup   quantity across parts missing ("Quantity is", each part''s share): run migration 016'::text;
+  else
+    -- rule: a check on assignments limits qty_mode to spread / all, and one keeps shares at 0 or more
+    select count(*) into n from pg_constraint c where c.conrelid = 'public.assignments'::regclass and c.contype = 'c'
+      and (pg_get_constraintdef(c.oid) ilike '%qty_mode%' or pg_get_constraintdef(c.oid) ilike '%part_qty%');
+    res := res || case when n >= 2 then 'PASS  setup   quantity across parts: "Quantity is" (spread / all at once) and each part''s share, checked'
+      else 'FAIL  setup   "Quantity is" / part share checks missing: run migration 016' end;
+    execute $q$select count(*) from (
+        select coalesce(part_of, id) j, count(*) parts, count(part_qty) shares, sum(part_qty) total, max(qty_target) qty
+        from public.assignments group by 1) x
+      where x.shares > 0 and (x.shares <> x.parts or (x.qty is not null and x.total <> x.qty))$q$ into n;
+    res := res || case when n = 0 then 'PASS  setup   every job spread across parts: the shares add up to its quantity'
+      else format('FAIL  setup   %s job(s) whose parts'' shares don''t add up to the quantity: open each in the planner and click Save', n) end;
+    -- information only: attended "Ends on" jobs still kept as one block (see report_016_ends_on.sql)
+    select count(*) into n from public.assignments ax left join public.tasks tk on tk.id = ax.task_id
+     where ax.end_date > ax.work_date and ax.start_time is not null and not coalesce(ax.background, tk.is_background, false);
+    res := res || format('PASS  setup   attended jobs with an end date still kept as one block: %s (to convert: supabase/tests/report_016_ends_on.sql)', n);
+  end if;
   select count(*) into n from public.assignments where part_of is not null and qty_done is not null;
   res := res || case when n = 0 then 'PASS  setup   units done are recorded once per job (on part 1)'
     else format('FAIL  setup   %s continued part(s) carry units done — run migration 013 again', n) end;
@@ -824,6 +846,50 @@ begin
         array(select id from public.assignments where part_of = job_h));
       select count(*) into n from public.assignments where coalesce(part_of, id) = job_h;
       res := res || format('%s  admin   shortening the job removes the part it no longer needs', case when n = 1 then 'PASS' else 'FAIL' end);
+
+      -- 016: quantity spread across the parts: each part keeps its share; shares must add up to the quantity
+      job_h := public.apply_job_parts(jsonb_build_array(
+        jsonb_build_object('person_id', pid3, 'task_id', free_task, 'work_date', current_date + 40, 'start_time', '13:30', 'end_time', '16:30',
+                           'work_minutes', 540, 'qty_target', 15, 'qty_mode', 'spread', 'part_qty', 5),
+        jsonb_build_object('person_id', pid3, 'task_id', free_task, 'work_date', current_date + 41, 'start_time', '08:30', 'end_time', '15:00',
+                           'qty_target', 15, 'qty_mode', 'spread', 'part_qty', 10)));
+      select count(*) into n from public.assignments where coalesce(part_of, id) = job_h and qty_target = 15 and qty_mode = 'spread';
+      res := res || format('%s  admin   job spread over two parts saved in one step: shares 5 + 10 of 15, each part keeps its share',
+        case when n = 2 and (select sum(part_qty) from public.assignments where coalesce(part_of, id) = job_h) = 15
+                  and (select part_qty from public.assignments where id = job_h) = 5 then 'PASS' else 'FAIL' end);
+      begin
+        perform public.apply_job_parts(jsonb_build_array(
+          jsonb_build_object('id', job_h, 'part_qty', 9),
+          jsonb_build_object('id', (select id from public.assignments where part_of = job_h), 'part_qty', 10)));
+        ok := false;
+      exception when check_violation then ok := true;
+      end;
+      res := res || format('%s  admin   shares that don''t add up to the quantity are refused and nothing is saved',
+        case when ok and (select part_qty from public.assignments where id = job_h) = 5 then 'PASS' else 'FAIL' end);
+      begin
+        update public.assignments set qty_mode = 'sometimes' where id = job_h;
+        ok := false;
+      exception when check_violation then ok := true;
+      end;
+      begin
+        update public.assignments set part_qty = -1 where id = job_h;
+        ok := ok and false;
+      exception when check_violation then ok := ok and true;
+      end;
+      res := res || format('%s  admin   "Quantity is" only spread / all at once; a share can''t be below 0', case when ok then 'PASS' else 'FAIL' end);
+      perform public.apply_job_parts(jsonb_build_array(
+        jsonb_build_object('id', job_h, 'qty_mode', 'all', 'part_qty', null),
+        jsonb_build_object('id', (select id from public.assignments where part_of = job_h), 'qty_mode', 'all', 'part_qty', null)));
+      select count(*) into n from public.assignments where coalesce(part_of, id) = job_h and qty_mode = 'all' and part_qty is null and qty_target = 15;
+      res := res || format('%s  admin   "All at once, same pumps the whole time": every part keeps the full quantity', case when n = 2 then 'PASS' else 'FAIL' end);
+      -- Undo of "Convert to parts": the job saved back as ONE row keeps its end date (parts never do)
+      perform public.apply_job_parts(jsonb_build_array(
+        jsonb_build_object('id', job_h, 'end_date', current_date + 42, 'end_time', '17:00', 'qty_mode', null, 'part_qty', null)),
+        array(select id from public.assignments where part_of = job_h));
+      select count(*) into n from public.assignments where coalesce(part_of, id) = job_h;
+      res := res || format('%s  admin   a job saved back as one row (Undo of "Convert to parts") keeps its end date',
+        case when n = 1 and (select end_date from public.assignments where id = job_h) = current_date + 42 then 'PASS' else 'FAIL' end);
+      delete from public.assignments where id = job_h;
 
       -- 013: corrections to completed units (note "RLS progress": 4 units done + 3 logged = 7 at out_task)
       begin

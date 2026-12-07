@@ -4,6 +4,7 @@
 //   compact spacing → long notes cut to 2 lines (…) → smaller font, down to 7pt → two columns
 //   → smaller font again. If it still doesn't fit at 7pt it continues on the next page with
 //   "Continued on next page" (never cut off) — and the dialog says so before printing.
+import { shownQty } from '../quantity.js';
 import { h, mount, openModal, field, checkbox, reportError } from '../ui.js';
 import { auth } from '../auth.js';
 import { toISO, fromISO, addDays, mondayOf, today, fmtDayShort, fmtDayLong, fmtDate, fmtRange, isoWeek } from '../dates.js';
@@ -34,7 +35,7 @@ function weekHoursText(ctx, pid, days) {
     const last = groups.at(-1);
     if (last && last.t === t) last.to = name; else groups.push({ t, from: name, to: name });
   }
-  return groups.map((g) => `${g.from === g.to ? g.from : `${g.from}–${g.to}`} ${g.t === 'Not working' ? 'not working' : g.t}`).join(' · ');
+  return groups.map((g) => `${g.from === g.to ? g.from : `${g.from} to ${g.to}`} ${g.t === 'Not working' ? 'not working' : g.t}`).join(' · ');
 }
 
 /** Everything one person's page shows, as blocks (a day heading, a job, a note …) + totals. */
@@ -60,7 +61,7 @@ function personContent(ctx, person, days, single) {
       hrs.oneOff ? h('span', { class: 'pp-oneoff' }, `⏰ ${oneOffText(hrs.oneOff)}`) : null,
       !off ? h('span', { class: 'pp-busy' }, busyFreeText(day)) : null,
       bar) });
-    if (absence) blocks.push({ kind: 'line', iso, el: () => h('div', { class: 'pp-absence' }, `${ABSENCE_TYPES[absence.absence_type] || 'Absent'}${absence.start_date !== absence.end_date ? ` (${fmtDayShort(fromISO(absence.start_date))} – ${fmtDayShort(fromISO(absence.end_date))})` : ''}`, absence.notes ? ` — ${absence.notes}` : '') });
+    if (absence) blocks.push({ kind: 'line', iso, el: () => h('div', { class: 'pp-absence' }, `${ABSENCE_TYPES[absence.absence_type] || 'Absent'}${absence.start_date !== absence.end_date ? ` (${fmtDayShort(fromISO(absence.start_date))} to ${fmtDayShort(fromISO(absence.end_date))})` : ''}`, absence.notes ? `: ${absence.notes}` : '') });
     const placed = jobs.map((a) => ({ a, pl: a.start_time ? ctx.place(a, iso) : null }))
       .filter((x) => !x.a.start_time || x.pl)
       .sort((x, y) => (x.pl ? x.pl.s : 1e9) - (y.pl ? y.pl.s : 1e9));
@@ -78,7 +79,7 @@ function personContent(ctx, person, days, single) {
         const work = ctx.workMinutes ? ctx.workMinutes(a, iso) ?? (pl.e - pl.s) : pl.e - pl.s;
         if (office) tot.office += work; else tot.prod += work;
       }
-      if (first && !office) tot.units += a.qty_target || 0;
+      if ((first || (a.part_qty != null && iso === a.work_date)) && !office) tot.units += shownQty(a) || 0;
       tot.jobs += 1;
       const pump = office ? null : ctx.pump(a);
       blocks.push({ kind: 'job', iso, el: () => h('div', { class: `pp-job${bg ? ' pp-bg' : ''}${office ? ' pp-office' : ''}`, style: type ? `--type-color:${type.color}` : false },
@@ -88,7 +89,7 @@ function personContent(ctx, person, days, single) {
         h('span', { class: 'pp-what' },
           h('b', {}, task?.name || '?'),
           pump ? ` · ${pump}` : '',
-          !office && a.qty_target != null && first && !a.any_pump ? ` ×${a.qty_target}` : '',
+          !office && a.qty_target != null && (first || (a.part_qty != null && iso === a.work_date)) && !a.any_pump ? ` ×${shownQty(a)}` : '',
           type ? h('span', { class: 'pp-type' }, type.name) : null,
           equip ? h('span', { class: 'pp-station' }, equip.name) : null,
           part ? h('span', { class: 'pp-part' }, `part ${part.n}/${part.total}`) : null,
@@ -103,7 +104,7 @@ function personContent(ctx, person, days, single) {
 function header(person, info, cont) {
   return h('header', { class: 'pp-head' },
     h('div', {},
-      h('div', { class: 'pp-name' }, person.name, cont ? h('span', { class: 'pp-cont' }, ` — continued (page ${cont})`) : null),
+      h('div', { class: 'pp-name' }, person.name, cont ? h('span', { class: 'pp-cont' }, `, continued (page ${cont})`) : null),
       person.job_title ? h('div', { class: 'pp-role' }, person.job_title) : null),
     h('div', { class: 'pp-meta' },
       h('div', { class: 'pp-period' }, info.period),
@@ -192,7 +193,7 @@ export function buildPersonPages(host, ctx, { people, period, iso }) {
   const monday = mondayOf(fromISO(iso));
   const days = period === 'day' ? [iso] : [...Array(7)].map((_, i) => toISO(addDays(monday, i)));
   const orient = period === 'day' ? 'portrait' : 'landscape';
-  const by = auth.profile?.full_name || auth.profile?.email || auth.session?.user?.email || '—';
+  const by = auth.profile?.full_name || auth.profile?.email || auth.session?.user?.email || 'Unknown';
   const when = stamp();
   mount(host);
   const results = [];
@@ -230,8 +231,8 @@ export async function openPrintDialog({ ctxFor, people, iso, period = 'week', la
   const radio = (name, value, label, checked) => { const input = h('input', { type: 'radio', name, value, checked }); return { input, el: h('label', { class: 'check' }, input, h('span', {}, label)) }; };
   const lTeam = radio('pp-layout', 'team', 'Whole team (current layout)', layout === 'team');
   const lPerson = radio('pp-layout', 'person', 'One page per person', layout === 'person');
-  const pWeek = radio('pp-period', 'week', `This week (${fmtRange(monday, addDays(monday, 4))}) — A4 landscape`, period === 'week');
-  const pDay = radio('pp-period', 'day', 'One day — A4 portrait', period === 'day');
+  const pWeek = radio('pp-period', 'week', `This week (${fmtRange(monday, addDays(monday, 4))}): A4 landscape`, period === 'week');
+  const pDay = radio('pp-period', 'day', 'One day: A4 portrait', period === 'day');
   const daySel = h('select', { 'aria-label': 'Day' }, weekDays.map((d) => h('option', { value: d, selected: d === (iso || weekDays[0]) }, fmtDayLong(fromISO(d)))));
   if (period === 'week' && weekDays.includes(toISO(today()))) daySel.value = toISO(today());
   const active = people.filter((p) => p.active || personIds?.includes(p.id));
@@ -268,8 +269,8 @@ export async function openPrintDialog({ ctxFor, people, iso, period = 'week', la
     const small = results.filter((r) => r.pages === 1 && r.step.fs < 9);
     mount(fitBox,
       over.length
-        ? over.map((r) => h('p', { class: 'warn-box' }, `⚠ ${r.person.name.split(' ')[0]}’s ${s.period === 'day' ? 'day' : 'week'} needs ${r.pages} pages (${r.jobs} jobs) — it continues on the next page, marked “Continued on next page”.`))
-        : h('p', { class: 'ts-line ts-ok' }, `✓ ${results.length} page${results.length === 1 ? '' : 's'} — one per person, everything fits.`),
+        ? over.map((r) => h('p', { class: 'warn-box' }, `⚠ ${r.person.name.split(' ')[0]}’s ${s.period === 'day' ? 'day' : 'week'} needs ${r.pages} pages (${r.jobs} jobs): it continues on the next page, marked “Continued on next page”.`))
+        : h('p', { class: 'ts-line ts-ok' }, `✓ ${results.length} page${results.length === 1 ? '' : 's'}, one per person, everything fits.`),
       small.length ? h('p', { class: 'muted small' }, `Made smaller to fit: ${small.map((r) => `${r.person.name.split(' ')[0]} (${r.step.fs}pt${r.step.cols === 2 ? ', 2 columns' : ''})`).join(', ')}.`) : null);
     return results;
   }

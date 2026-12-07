@@ -70,9 +70,10 @@ module.exports = function makeHandler(role, db) {
         else { const { part_of: _p, ...rest } = r; rec = { id: uid(), created_at: new Date(Date.now() + seq).toISOString(), any_pump: false, pump_mix: null, recurring_id: null, recurring_date: null,
           recurring_detached: false, pause_for_breaks: true, part_locked: false, background: null, equipment_id: null, end_date: null, notes: null, qty_target: null, ...rest }; db.assignments.push(rec); }
         if (i === 0) { rec.part_of = null; head = rec.id; } else { rec.part_of = head; rec.work_minutes = null; rec.qty_done = null; }
-        rec.end_date = null;
+        if (rowsIn.length > 1) rec.end_date = null;   // parts are one day each; a single row keeps its end date (migration 016)
       }
       db.assignments = db.assignments.filter((a) => !remove.includes(a.id) || a.id === head);
+      if (db.assignments.some((a) => a.part_of === head)) db.assignments.find((a) => a.id === head).end_date = null;
       // parts of one job never overlap (migration 015)
       const span = (a) => { const t = (x) => { const [h, m] = String(x).split(':').map(Number); return h * 60 + (m || 0); };
         const d0 = Math.round(new Date(`${a.work_date}T00:00:00Z`).getTime() / 60000);
@@ -82,7 +83,15 @@ module.exports = function makeHandler(role, db) {
       const mine = db.assignments.filter((a) => (a.part_of || a.id) === head).map(span);
       if (mine.some((x, i) => mine.some((y, j) => j > i && x[0] < y[1] && y[0] < x[1]))) {
         db.assignments = JSON.parse(snapshot);
-        return json(409, { code: '23505', message: 'Two parts of this job would overlap — nothing was saved.' });
+        return json(409, { code: '23505', message: 'Two parts of this job would overlap. Nothing was saved.' });
+      }
+      // quantity spread across the parts: shares add up to the quantity (migration 016)
+      const rowsOf = db.assignments.filter((a) => (a.part_of || a.id) === head);
+      const withShare = rowsOf.filter((a) => a.part_qty != null);
+      const qtyT = rowsOf[0]?.qty_target;
+      if (withShare.length && (withShare.length !== rowsOf.length || (qtyT != null && withShare.reduce((t, a) => t + a.part_qty, 0) !== qtyT))) {
+        db.assignments = JSON.parse(snapshot);
+        return json(400, { code: '23514', message: 'The parts\' shares don\'t add up to the job\'s quantity. Nothing was saved.' });
       }
       return json(200, head);
     }

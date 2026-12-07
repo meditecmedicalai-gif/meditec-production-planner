@@ -3,7 +3,7 @@
 import { fromISO, addDays, toISO, mondayOf, fmtDate } from './dates.js';
 
 export const PATTERNS = {
-  workdays: 'Every working day (Mon–Fri)',
+  workdays: 'Every working day (Mon to Fri)',
   daily: 'Every day (incl. weekends)',
   weekly: 'Weekly on chosen days',
   every_n_weeks: 'Every N weeks on chosen days',
@@ -30,7 +30,7 @@ export function describe(r) {
   if (r.pattern === 'workdays') s = 'Every working day';
   else if (r.pattern === 'daily') s = 'Every day';
   else {
-    const days = (r.weekdays || []).slice().sort().map((d) => DAY[d]).join(', ') || '—';
+    const days = (r.weekdays || []).slice().sort().map((d) => DAY[d]).join(', ') || 'None';
     s = r.pattern === 'every_n_weeks' && (r.interval_weeks || 1) > 1 ? `Every ${r.interval_weeks} weeks on ${days}` : `Weekly on ${days}`;
   }
   return `${s} · from ${fmtDate(fromISO(r.start_date))}${r.end_date ? ` until ${fmtDate(fromISO(r.end_date))}` : ' · no end'}`;

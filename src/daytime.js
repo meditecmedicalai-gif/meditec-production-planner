@@ -107,7 +107,7 @@ export function personDay({ jobs, iso, isBg, hours, absent = null, place = null 
 export function statusAt(day, m) {
   if (day.absent) return { kind: 'absent' };
   if (day.nonWorking) return { kind: 'off', text: 'Not working today' };
-  if (m < day.ws) return { kind: 'off', text: `Not started yet — starts ${fmtMin(day.ws)}` };
+  if (m < day.ws) return { kind: 'off', text: `Not started yet: starts ${fmtMin(day.ws)}` };
   if (m >= day.we) return { kind: 'off', text: 'Finished for the day' };
   const brk = day.breaks.find((b) => m >= b.s && m < b.e);
   if (brk) return { kind: 'break', label: brk.label, until: brk.e };

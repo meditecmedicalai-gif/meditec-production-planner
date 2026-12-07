@@ -78,7 +78,7 @@ function clashFree(rows, pid) {
   // ---- next day partly booked: parts fit around the job and the meeting (fill gaps); the background soak doesn't block
   await addJob(pg, 'pA', D(1), '15:00', { work: '4h' });
   const sm = (await dlg(pg).locator('.timing-summary').innerText()).replace(/\s+/g, ' ');
-  ok(/15:00–16:30/.test(sm) && /10:45–12:30/.test(sm) && /14:00–14:45/.test(sm), 'form: parts fit around Wednesday\'s job and meeting — ' + sm);
+  ok(/15:00 to 16:30/.test(sm) && /10:45 to 12:30/.test(sm) && /14:00 to 14:45/.test(sm), 'form: parts fit around Wednesday\'s job and meeting — ' + sm);
   ok(await dlg(pg).locator('.mini-part-day').count() === 2 && await dlg(pg).locator(`.mini-part-day[data-day="${D(2)}"] .mini-this`).count() === 2,
     'mini timeline previews each day a part lands on (Wednesday: two parts)');
   ok(/fitted into free time/.test(await dlg(pg).locator('.mini-head').first().textContent()), 'preview says which mode is used');
@@ -123,7 +123,7 @@ function clashFree(rows, pid) {
   await addJob(pg, 'pA', locked.work_date, hm(locked.start_time), { end: hm(locked.end_time), task: 'Documentation' });
   await saveAll(pg);
   const w = await toasts(pg);
-  ok(/the part set by hand on .* now overlaps other work — adjust it by hand/.test(w), 'warning: the locked part now overlaps — ' + w);
+  ok(/the part set by hand on .* now overlaps other work: adjust it by hand/.test(w), 'warning: the locked part now overlaps — ' + w);
   ok(series('pA', D(1)).some((r) => r.id === locked.id && r.start_time === locked.start_time), 'the locked part was not moved');
 
   // ---- next day fully booked → the next working day; absence → skipped

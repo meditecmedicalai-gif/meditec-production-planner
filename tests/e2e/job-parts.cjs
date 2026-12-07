@@ -80,7 +80,7 @@ const sameDay = (rows) => new Set(rows.map((a) => a.work_date)).size !== rows.le
   const d0 = dlg(pg);
   ok(/Edit job · over 2 days/.test(await d0.locator('h2').textContent()), 'opening part 2 opens the whole job');
   const plist = (await d0.locator('.parts-box').innerText()).replace(/\s+/g, ' ');
-  ok(/total work time 3h/.test(plist) && /Part 1 · Tue \d+ \w+ 15:00–16:30/.test(plist) && /Part 2 · Wed \d+ \w+ 08:30–10:00/.test(plist) && /\(opened\)/.test(plist), 'form lists all parts and the total: ' + plist);
+  ok(/total work time 3h/.test(plist) && /Part 1 · Tue \d+ \w+ 15:00 to 16:30/.test(plist) && /Part 2 · Wed \d+ \w+ 08:30 to 10:00/.test(plist) && /\(opened\)/.test(plist), 'form lists all parts and the total: ' + plist);
   await d0.locator('.parts-box').scrollIntoViewIfNeeded(); await pg.evaluate(() => document.querySelector('.toast-host')?.replaceChildren()); await pg.screenshot({ path: out + '/parts-form.png' });
   ok(await d0.getByLabel('Starts on').inputValue() === D(1) && await d0.getByLabel('Start time').inputValue() === '15:00' && await d0.getByLabel('Work time').inputValue() === '3h', 'form shows the job’s start (part 1) and the TOTAL work time');
   await save(pg);
@@ -103,7 +103,7 @@ const sameDay = (rows) => new Set(rows.map((a) => a.work_date)).size !== rows.le
   await chipIn(pg, 'pA', D(4)).dragTo(cellOf(pg, 'pA', D(2))); await settle(pg, 1200);
   rows = jobOf(h.id);
   ok(txt(rows) === 'Tue 15:00–16:30 · Wed 08:30–11:15', 'drag part 2 to Wed → whole job moves (Tue + Wed): ' + txt(rows));
-  ok(/Moved — Split into 2 parts \(fitted into free time\): Tue 15:00 to 16:30 → Wed 08:30 to 11:15/.test(await lastToast(pg)), 'notice after the drag: ' + await lastToast(pg));
+  ok(/Moved\. Split into 2 parts \(fitted into free time\): Tue 15:00 to 16:30 → Wed 08:30 to 11:15/.test(await lastToast(pg)), 'notice after the drag: ' + await lastToast(pg));
   await toastAction(pg, 'Undo').click(); await settle(pg, 1000);
   ok(txt(jobOf(h.id)) === 'Thu 15:00–16:30 · Fri 08:30–11:15', 'Undo after the drag puts both parts back');
   await week(pg);

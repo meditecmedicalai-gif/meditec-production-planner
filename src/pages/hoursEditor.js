@@ -84,7 +84,7 @@ export function editDayHours({ person, iso, base, existing, onSaved }) {
   openModal({
     title: `Hours · ${person.name} · ${fmtDayLong(fromISO(iso))}`,
     body: h('div', { class: 'stack' },
-      h('p', { class: 'muted small' }, `Usual hours: ${hoursLong(base)}${base.pattern ? ` (${base.pattern.name})` : ''}. Change them for this day only — e.g. leaving at 14:00 or lunch at 13:30.`),
+      h('p', { class: 'muted small' }, `Usual hours: ${hoursLong(base)}${base.pattern ? ` (${base.pattern.name})` : ''}. Change them for this day only, e.g. leaving at 14:00 or lunch at 13:30.`),
       works.el, timeBox, field('Notes', notes), error),
     actions,
   });
@@ -129,7 +129,7 @@ export function editPersonPattern({ person, patterns, assignment, onSaved }) {
       const { error: err } = assignment
         ? await supabase.from('person_work_patterns').update(row).eq('id', assignment.id)
         : await supabase.from('person_work_patterns').insert(row);
-      if (err?.code === '23505') { error.textContent = 'There is already a change on that date — edit that one instead.'; return false; }
+      if (err?.code === '23505') { error.textContent = 'There is already a change on that date: edit that one instead.'; return false; }
       if (reportError(err, 'Saving')) return false;
       toast('Working hours saved.', 'success'); onSaved(); return true;
     },
@@ -139,7 +139,7 @@ export function editPersonPattern({ person, patterns, assignment, onSaved }) {
     body: h('div', { class: 'stack' },
       h('div', { class: 'form-grid form-grid-2' }, field('Work pattern', patSel), field('Effective from', from, 'Weeks before this date keep their old hours.')),
       h('fieldset', { class: 'skills-fieldset' },
-        h('legend', {}, 'Overrides for this person (optional — leave empty to use the pattern)'),
+        h('legend', {}, 'Overrides for this person (optional: leave empty to use the pattern)'),
         h('div', { class: 'form-grid form-grid-2' }, field('Start', start), field('Finish', end)),
         h('div', { class: 'form-grid form-grid-4' }, field('Break at', brk), field('Break (min)', brkM), field('Lunch at', lunch), field('Lunch (min)', lunchM)),
         h('p', { class: 'muted small' }, 'Overrides apply on every working day of the pattern.')),
@@ -151,7 +151,7 @@ export function editPersonPattern({ person, patterns, assignment, onSaved }) {
 // ------------------------------------------------------------------ work pattern (Settings)
 /** days: that pattern's work_pattern_days rows (7 or fewer). */
 export function editPattern({ pattern, days, onSaved, isOnlyDefault }) {
-  const name = h('input', { type: 'text', maxlength: 60, value: pattern?.name ?? '', required: true, placeholder: 'e.g. Early 07:00–15:00' });
+  const name = h('input', { type: 'text', maxlength: 60, value: pattern?.name ?? '', required: true, placeholder: 'e.g. Early 07:00 to 15:00' });
   const notes = h('input', { type: 'text', maxlength: 120, value: pattern?.notes ?? '' });
   const isDefault = checkbox('Default pattern (for anyone without one)', Boolean(pattern?.is_default));
   if (isOnlyDefault) isDefault.input.disabled = true;

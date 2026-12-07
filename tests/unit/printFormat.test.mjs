@@ -7,9 +7,9 @@ const H = (t) => { const [a, b] = t.split(':').map(Number); return a * 60 + b; }
 const DAY = 24 * 60;
 const MON = '2026-11-30';
 
-test('same day: one piece "09:00–10:00"', () => {
-  assert.deepEqual(timePieces({ s: H('09:00'), e: H('10:00') }, MON), ['09:00–10:00']);
-  assert.deepEqual(timePieces({ s: H('16:00'), e: DAY }, MON), ['16:00–24:00'], 'ends at midnight');
+test('same day: "09:00" "to 10:00" (no en dash)', () => {
+  assert.deepEqual(timePieces({ s: H('09:00'), e: H('10:00') }, MON), ['09:00', 'to 10:00']);
+  assert.deepEqual(timePieces({ s: H('16:00'), e: DAY }, MON), ['16:00', 'to 24:00'], 'ends at midnight');
 });
 
 test('ends the next day: "13:30 →" "11:00 +1"', () => {

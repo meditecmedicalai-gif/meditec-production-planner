@@ -105,7 +105,7 @@ const txt = async (loc) => (await loc.textContent()).replace(/\s+/g, ' ');
   ok(stages.length === 3 && /Sub-assembly\s*20\/50 · 5 done/.test(stages[0]) && /Final assembly\s*0\/50/.test(stages[1]) && /Quality testing\s*20\/50 · 2 done/.test(stages[2]), 'mini bar per stage: ' + stages.join(' | '));
   const jobsTxt = await txt(card(pg, 'nQ').locator('.dc-jobs'));
   ok(/Sub-assembly × 20/.test(jobsTxt) && /5 done/.test(jobsTxt) && !/not counted/.test(jobsTxt), 'linked jobs show their stage and units done; no "not counted": ' + jobsTxt);
-  ok(/Overdue 2 days — 4 still to do/.test(await txt(card(pg, 'nS'))), 'overdue note: "Overdue 2 days — 4 still to do" (1 logged; no stages → output task)');
+  ok(/Overdue 2 days, 4 still to do/.test(await txt(card(pg, 'nS'))), 'overdue note: "Overdue 2 days — 4 still to do" (1 logged; no stages → output task)');
   ok(/Saturday shift/.test(await txt(card(pg, 'nS').locator('.dc-logs'))) && /\+1 · Prince/.test(await txt(card(pg, 'nS').locator('.dc-logs'))), 'log history: "<day> · +1 · Prince — Saturday shift"');
   await shot(pg, 'office-demand-desktop.png');
 
@@ -196,7 +196,7 @@ const txt = async (loc) => (await loc.textContent()).replace(/\s+/g, ' ');
 
   // Day timeline
   await pg.goto(BASE + `#/planner?view=day&day=${W}`); await pg.waitForSelector('.dt-job'); await settle(pg, 300);
-  ok(/💻/.test(await pg.locator('.dt-job.dt-office').first().textContent()) && /Office — Meetings: Weekly production meeting/.test(await pg.locator('.dt-job.dt-office').first().getAttribute('title') + await pg.locator('.dt-job.dt-office').first().textContent()), 'Day timeline: office block "Office — Meetings: …" with 💻');
+  ok(/💻/.test(await pg.locator('.dt-job.dt-office').first().textContent()) && /Office: Meetings: Weekly production meeting/.test(await pg.locator('.dt-job.dt-office').first().getAttribute('title') + await pg.locator('.dt-job.dt-office').first().textContent()), 'Day timeline: office block "Office — Meetings: …" with 💻');
 
   // ---- Export
   await pg.goto(BASE + `#/planner?week=${WEEK}`); await pg.waitForSelector('.planner');

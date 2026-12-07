@@ -1,6 +1,7 @@
 // Weekly summary calculation (pure: no DOM, no database) — used by the planner, Today and the tests.
 import { toISO, addDays } from './dates.js';
 import { pumpQtys } from './jobs.js';
+import { counted, countsQty } from './quantity.js';
 
 export const NONE = 'none'; // "Not specified" build type
 export const ANY_ID = 'any'; // "Any / unknown" row (pumps not identified yet, "Any / mixed pump" notes)
@@ -25,10 +26,12 @@ export function computeSummary({ monday, assignments, notes, tasks, models, type
     const task = taskById.get(a.task_id);
     if ((!a.pump_model_id && !a.any_pump) || !task || !typeOk(a.build_type_id)) continue;
     if (a.work_date < from || a.work_date > friday) continue; // counted on its start day only
-    if (a.part_of) continue; // a job continued on the next day: its quantity counts once, on part 1
+    // a job over several parts: its quantity counts once, on part 1, unless it is spread across the
+    // parts, then each part counts its share on its own day (the total is the same)
+    if (!countsQty(a)) continue;
     if (allTasks ? !task.requires_pump : !task.counts_as_output) continue;
     // mixed pumps count per model; pumps not identified yet go to the "Any / unknown" row
-    for (const x of pumpQtys(a)) cell(x.pump_model_id || ANY_ID, a.build_type_id).planned += x.qty;
+    for (const x of pumpQtys(counted(a))) cell(x.pump_model_id || ANY_ID, a.build_type_id).planned += x.qty;
   }
   let generalNotes = 0;
   const stagesByModel = new Map(); // model → Map(stage name → { name, planned, done, needed })

@@ -28,7 +28,7 @@ export async function openExport({ weekMonday = null } = {}) {
   const { data: people, error } = await supabase.from('people').select('id, name, active').order('name');
   if (reportError(error, 'Loading people')) return;
   const opts = presets(weekMonday);
-  const rangeSel = h('select', {}, opts.map((o) => h('option', { value: o.key }, o.label + (o.from ? ` (${fmtDate(fromISO(o.from))} – ${fmtDate(fromISO(o.to))})` : ''))));
+  const rangeSel = h('select', {}, opts.map((o) => h('option', { value: o.key }, o.label + (o.from ? ` (${fmtDate(fromISO(o.from))} to ${fmtDate(fromISO(o.to))})` : ''))));
   rangeSel.value = weekMonday && opts.some((o) => o.key === 'shown-week') ? 'shown-week' : 'this-week';
   const from = h('input', { type: 'date', 'aria-label': 'From' });
   const to = h('input', { type: 'date', 'aria-label': 'To' });
@@ -52,7 +52,7 @@ export async function openExport({ weekMonday = null } = {}) {
     body: h('div', { class: 'stack' },
       field('Dates', rangeSel), customBox,
       h('fieldset', { class: 'skills-fieldset' }, h('legend', {}, 'People'), everyone.el, list),
-      h('p', { class: 'muted small' }, 'Sheets: Timesheet (jobs, free time, breaks — each person’s own hours; overnight jobs split by day), Absences, Summary by person, Summary by pump, Demand (with the jobs planned for it), Test capacity.'),
+      h('p', { class: 'muted small' }, 'Sheets: Timesheet (jobs, free time, breaks: each person’s own hours; overnight jobs split by day), Absences, Summary by person, Summary by pump, Demand (with the jobs planned for it), Test capacity.'),
       status, err),
     actions: [{ label: 'Cancel' }, {
       label: 'Download .xlsx', variant: 'primary',

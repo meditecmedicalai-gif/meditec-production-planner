@@ -70,9 +70,9 @@ async function fillJob(pg) { await sel(dlg(pg).getByLabel('Task / operation'), '
   const bugChip = rowOf(pg, 'pI').locator('td.day-cell').nth(0).locator('.chip').first();
   ok(/10:00 → 11:00 next day/.test(await bugChip.textContent()), 'reported job shows "10:00 → 11:00 next day" (Ends on set to the next day)');
   await bugChip.click(); await settle(pg, 200);
-  ok(await dlg(pg).getByLabel('Runs over several days').isChecked() && await dlg(pg).getByLabel('Ends on').isVisible() && /Multi-day/.test(await summary(pg)), 'form makes it clear: "Runs over several days" ticked, Ends on shown, "⇢ Multi-day" summary');
+  ok(await dlg(pg).getByLabel('Runs over several days').isChecked() && await dlg(pg).getByLabel('Ends on').isVisible() && /Runs as one block/.test(await summary(pg)), 'form makes it clear: "Runs over several days" ticked, Ends on shown, "Runs as one block" summary');
   await dlg(pg).locator('.multi-day-box').getByRole('button', { name: 'Clear' }).click(); await settle(pg, 150);
-  { const smc = await summary(pg); ok(await dlg(pg).getByLabel('Ends on').isHidden() && /Irwin · Mon 10:00–11:00 \(incl\. 15 min break\) · within hours ✓/.test(smc), 'Clear → one-day job again: "Irwin · Mon 10:00–11:00 (incl. 15 min break) · within hours ✓" — ' + smc); }
+  { const smc = await summary(pg); ok(await dlg(pg).getByLabel('Ends on').isHidden() && /Irwin · Mon 10:00 to 11:00 \(incl\. 15 min break\) · within hours ✓/.test(smc), 'Clear → one-day job again: "Irwin · Mon 10:00–11:00 (incl. 15 min break) · within hours ✓" — ' + smc); }
   await dlg(pg).locator('.modal-actions .btn-primary').click(); await settle(pg, 700); await closeAll(pg);
   ok(db.assignments.find((a) => a.id === 'bug').end_date === null && !/next day/.test(await rowOf(pg, 'pI').locator('td.day-cell').nth(0).locator('.chip').first().textContent()), 'saved without an end date: "10:00 → 11:00"');
   await openAdd(pg, 'pI', 1);
@@ -86,12 +86,12 @@ async function fillJob(pg) { await sel(dlg(pg).getByLabel('Task / operation'), '
   // ---- 2. pause for breaks: 10:00 + 2h → 12:15
   await fillJob(pg); await setWork(pg, '10:00', '2h');
   let sm = await summary(pg);
-  ok(/Irwin · Thu 10:00–12:15 \(incl\. 15 min break\) · within hours ✓/.test(sm) && /Ends 12:15 \(incl\. 15 min break\)/.test(sm), 'Irwin 10:00 + 2h work → "Ends 12:15 (incl. 15 min break)" · within hours ✓');
+  ok(/Irwin · Thu 10:00 to 12:15 \(incl\. 15 min break\) · within hours ✓/.test(sm) && /Ends 12:15 \(incl\. 15 min break\)/.test(sm), 'Irwin 10:00 + 2h work → "Ends 12:15 (incl. 15 min break)" · within hours ✓');
   ok(await dlg(pg).locator('.note-box').count() === 0, 'no "Runs across break" note any more');
   await dlg(pg).locator('fieldset', { hasText: 'Timing' }).screenshot({ path: out + '/t13-form.png' });
   ok(await dlg(pg).locator('.mini-this').count() === 1, 'mini timeline shows the job');
   await dlg(pg).getByText('Pause for breaks').click(); await settle(pg, 150);
-  ok(/Thu 10:00–12:00 · within hours/.test(await summary(pg)), 'untick "Pause for breaks" → 2h ends 12:00');
+  ok(/Thu 10:00 to 12:00 · within hours/.test(await summary(pg)), 'untick "Pause for breaks" → 2h ends 12:00');
   await dlg(pg).getByText('Pause for breaks').click(); await settle(pg, 150);
   await dlg(pg).locator('.modal-actions .btn-primary').click(); await settle(pg, 700); await closeAll(pg);
   const j215 = db.assignments.find((a) => a.person_id === 'pI' && a.work_date === D(3) && a.start_time === '10:00');
@@ -112,7 +112,7 @@ async function fillJob(pg) { await sel(dlg(pg).getByLabel('Task / operation'), '
   await openAdd(pg, 'pI', 4); await fillJob(pg); await setWork(pg, '15:30', '2h'); await settle(pg, 600);
   sm = await summary(pg);
   const nextTue = fmtShort(D(8));
-  ok(/runs past finish — continues: 2 parts over 2 working days ✓/.test(sm) && /15:30–16:30/.test(sm) && new RegExp(`${nextTue} 08:30–09:30`).test(sm), `auto split shown in the form: Fri 15:30–16:30, then ${nextTue} 08:30–09:30 (weekend and Monday’s holiday skipped): ${sm}`);
+  ok(/runs past finish, continues: 2 parts over 2 working days ✓/.test(sm) && /15:30 to 16:30/.test(sm) && new RegExp(`${nextTue} 08:30 to 09:30`).test(sm), `auto split shown in the form: Fri 15:30–16:30, then ${nextTue} 08:30–09:30 (weekend and Monday’s holiday skipped): ${sm}`);
   ok(await dlg(pg).getByRole('button', { name: 'Continue next working day' }).count() === 0 && await dlg(pg).getByRole('button', { name: 'Keep on one day (overtime)' }).isVisible(), 'no prompt — only "Keep on one day (overtime)" to opt out');
   await dlg(pg).locator('.modal-actions .btn-primary').click(); await settle(pg, 900);
   ok(await pg.locator('dialog[open]').count() === 0, 'saved straight away (no "Save anyway?")');
@@ -139,7 +139,7 @@ async function fillJob(pg) { await sel(dlg(pg).getByLabel('Task / operation'), '
   // shorten
   await openAdd(pg, 'pI', 1); await fillJob(pg); await setWork(pg, '15:00', '3h');
   await dlg(pg).getByRole('button', { name: 'Shorten to end of day' }).click(); await settle(pg, 150);
-  ok(await dlg(pg).getByLabel('End time').inputValue() === '16:30' && /15:00–16:30 · within hours ✓/.test(await summary(pg)), 'shorten to end of day → 15:00–16:30');
+  ok(await dlg(pg).getByLabel('End time').inputValue() === '16:30' && /15:00 to 16:30 · within hours ✓/.test(await summary(pg)), 'shorten to end of day → 15:00–16:30');
   // starts too early
   await dlg(pg).getByLabel('Start time').fill('07:30'); await dlg(pg).getByLabel('End time').fill('09:00'); await settle(pg, 150);
   ok(/Starts before Irwin’s start \(08:30\)/.test(await summary(pg)), 'live check: starts before his start');
@@ -152,7 +152,7 @@ async function fillJob(pg) { await sel(dlg(pg).getByLabel('Task / operation'), '
   await pg.keyboard.press('Escape'); await settle(pg);
   // ---- attended multi-day job: working hours only
   await pg.goto(BASE + `#/planner?view=day&day=${D(1)}`); await pg.waitForSelector('.dt-grid'); await settle(pg, 300);
-  ok(/08:30–16:30/.test(await pg.locator('.dt-row[data-person="pD"] .dt-job').first().textContent()) && /Fully booked/.test(await pg.locator('.dt-row[data-person="pD"] .dt-name').textContent()), 'attended multi-day job: Tuesday counts 08:30–16:30 only (not overnight)');
+  ok(/08:30 to 16:30/.test(await pg.locator('.dt-row[data-person="pD"] .dt-job').first().textContent()) && /Fully booked/.test(await pg.locator('.dt-row[data-person="pD"] .dt-name').textContent()), 'attended multi-day job: Tuesday counts 08:30–16:30 only (not overnight)');
   const capTue = await pg.evaluate(() => document.querySelector('.dt-cap')?.textContent || '');
   ok(true, 'capacity strip: ' + capTue.replace(/\s+/g, ' ').slice(0, 80));
   await pg.screenshot({ path: out + '/t13-day.png', fullPage: true });

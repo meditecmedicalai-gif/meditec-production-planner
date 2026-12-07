@@ -39,7 +39,7 @@ export async function loadTodos() {
     people: people.data || [],
     taskById: new Map((tasks.data || []).map((t) => [t.id, t])),
     officeTasks: (tasks.data || []).filter((t) => t.category === 'office' && t.active),
-    nameOf: (id) => { const p = profs.find((x) => x.id === id); return p ? (p.full_name || p.email) : '—'; },
+    nameOf: (id) => { const p = profs.find((x) => x.id === id); return p ? (p.full_name || p.email) : 'Unknown'; },
   };
 }
 
@@ -132,8 +132,8 @@ export function editTodo(ctx, todo, onSaved) {
 }
 
 // ------------------------------------------------------------------ card
-const timeBlock = (a, ctx) => [fmtDayShort(fromISO(a.work_date)) + (a.start_time ? ` ${hm(a.start_time)}${a.end_time ? `–${hm(a.end_time)}` : ''}` : ''),
-  (ctx.personById.get(a.person_id)?.name || '—').split(' ')[0], ctx.taskById.get(a.task_id)?.name || 'Office'].join(' · ');
+const timeBlock = (a, ctx) => [fmtDayShort(fromISO(a.work_date)) + (a.start_time ? ` ${hm(a.start_time)}${a.end_time ? ` to ${hm(a.end_time)}` : ''}` : ''),
+  (ctx.personById.get(a.person_id)?.name || 'Unknown').split(' ')[0], ctx.taskById.get(a.task_id)?.name || 'Office'].join(' · ');
 
 export function todoCard(x, ctx, { onChanged, onSamePage, compact = false } = {}) {
   const t = x.todo; const s = x.state;

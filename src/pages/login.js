@@ -33,7 +33,7 @@ export function renderLogin(app) {
   );
 
   // The logo is a drop-in file; if it is missing the text wordmark shows.
-  const artLogo = h('img', { class: 'login-logo-on-art', src: LOGO, alt: 'Meditec — Enhancing patient care' });
+  const artLogo = h('img', { class: 'login-logo-on-art', src: LOGO, alt: 'Meditec: Enhancing patient care' });
   const wordmark = h('div', { class: 'wordmark-on-art', hidden: true }, 'Meditec');
   const tagline = h('div', { class: 'tagline', hidden: true }, 'Enhancing patient care');
   artLogo.addEventListener('error', () => { artLogo.remove(); wordmark.hidden = false; tagline.hidden = false; });
@@ -45,7 +45,7 @@ export function renderLogin(app) {
       h('div', {}, artLogo, wordmark),
       h('div', {},
         h('h2', {}, 'Meditec Production Room Planning'),
-        h('p', {}, 'Who’s building what, what’s needed, and what’s running overnight — in one place.'),
+        h('p', {}, 'Who’s building what, what’s needed, and what’s running overnight, in one place.'),
       ),
       tagline,
     ),

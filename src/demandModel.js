@@ -2,6 +2,7 @@
 // Pure functions (no DOM, no database) — shared by the Demand page, the
 // planner panel, Today, the weekly summary and the Excel export.
 import { endDateOf, pumpQtys } from './jobs.js';
+import { counted } from './quantity.js';
 import { toISO, fromISO, addDays } from './dates.js';
 
 export const PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
@@ -76,6 +77,9 @@ export function demandState(note, links, { taskById, todayISO, stagesByModel = n
     status, auto, overridden: Boolean(override), lastFinish,
     overdue: Boolean(note.needed_by && note.needed_by < todayISO && status !== 'done'),
     tooLate: Boolean(note.needed_by && lastFinish && lastFinish > note.needed_by && status !== 'done'),
+    // a job whose quantity is spread across its parts: the pumps in parts after the needed-by date
+    lateQty: note.needed_by && status !== 'done'
+      ? mine.filter((a) => a.part_qty != null && a.work_date > note.needed_by && (!last || a.task_id === last)).reduce((t, a) => t + qtyForNote(counted(a), note), 0) : 0,
     jobs: roots.slice().sort((a, b) => (a.work_date < b.work_date ? -1 : a.work_date > b.work_date ? 1 : 0))
       .map((a) => Object.assign(a, { _stage: stageOf.has(a.task_id) ? taskById.get(a.task_id)?.name : null })),
     logs: myLogs,
@@ -99,7 +103,7 @@ export function belowZero(state, changes) {
     const now = rawDone(state, taskId);
     if (now + delta < 0) {
       const st = state.stages.find((x) => x.taskId === taskId);
-      return `Completed can’t go below 0 — ${st?.name || 'this stage'} has ${Math.max(0, now)} done.`;
+      return `Completed can’t go below 0: ${st?.name || 'this stage'} has ${Math.max(0, now)} done.`;
     }
   }
   return null;

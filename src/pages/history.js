@@ -54,7 +54,7 @@ async function loadLookups() {
 }
 
 // ---- turning a row snapshot into words
-const day = (iso) => (iso ? fmtDayShort(fromISO(iso)) + ' ' + iso.slice(0, 4) : '—');
+const day = (iso) => (iso ? fmtDayShort(fromISO(iso)) + ' ' + iso.slice(0, 4) : 'None');
 function fieldLabel(table, key) {
   return ({
     person_id: 'Person', work_date: 'Date', pump_model_id: 'Pump model', task_id: 'Task',
@@ -72,7 +72,7 @@ function fieldLabel(table, key) {
 }
 function fieldValue(key, v, L) {
   if (key === 'background') return v == null ? 'task default' : (v ? 'background' : 'attended');
-  if (v == null || v === '') return '—';
+  if (v == null || v === '') return 'None';
   switch (key) {
     case 'person_id': return L.person.get(v) || '(deleted person)';
     case 'pump_model_id': return L.model.get(v) || '(deleted model)';
@@ -81,7 +81,7 @@ function fieldValue(key, v, L) {
     case 'work_date': case 'needed_by': case 'start_date': case 'end_date': case 'due_date': return day(v);
     case 'owner_id': return L.user.get(v) || '(deleted login)';
     case 'todo_id': case 'demand_id': return 'linked';
-    case 'checklist': return Array.isArray(v) ? `${v.filter((x) => x.done).length} / ${v.length} ticked` : '—';
+    case 'checklist': return Array.isArray(v) ? `${v.filter((x) => x.done).length} / ${v.length} ticked` : 'None';
     case 'category': return v === 'office' ? 'Office / non-production' : 'Production';
     case 'work_minutes': return `${Math.floor(v / 60)}h${v % 60 ? ` ${v % 60}m` : ''}`;
     case 'part_locked': return v ? 'yes' : 'no';
@@ -90,7 +90,7 @@ function fieldValue(key, v, L) {
     case 'start_time': case 'end_time': return hm(v);
     case 'equipment_id': return L.equipment.get(v) || '(deleted equipment)';
     case 'any_pump': case 'recurring_detached': return v ? 'yes' : 'no';
-    case 'pump_mix': return (v || []).map((x) => `${x.pump_model_id ? L.model.get(x.pump_model_id) || '?' : 'Any / unknown'} ×${x.qty}`).join(', ') || '—';
+    case 'pump_mix': return (v || []).map((x) => `${x.pump_model_id ? L.model.get(x.pump_model_id) || '?' : 'Any / unknown'} ×${x.qty}`).join(', ') || 'None';
     case 'recurring_id': return 'linked';
     case 'weekdays': return (v || []).map((d) => ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d]).join(', ');
     case 'skip_date': case 'recurring_date': return day(v);
@@ -118,7 +118,7 @@ function describe(table, row, L) {
     case 'recurring_exceptions':
       return `skipped ${v('skip_date')}`;
     case 'absences':
-      return `${v('person_id')} · ${v('absence_type')} · ${v('start_date')}${row.end_date !== row.start_date ? ` – ${v('end_date')}` : ''}`;
+      return `${v('person_id')} · ${v('absence_type')} · ${v('start_date')}${row.end_date !== row.start_date ? ` to ${v('end_date')}` : ''}`;
     case 'demand_notes':
       return [row.pump_model_id ? v('pump_model_id') : 'General note', row.build_type_id && v('build_type_id'),
         row.quantity != null && `× ${row.quantity}`, row.needed_by && `by ${v('needed_by')}`,
@@ -134,7 +134,7 @@ function describe(table, row, L) {
     case 'demand_stage_plans':
       return `${v('task_id')} · planned (manual) ${row.qty}`;
     case 'work_pattern_days':
-      return `${['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][row.weekday] || ''} · ${row.works ? `${String(row.start_time).slice(0, 5)}–${String(row.end_time).slice(0, 5)}` : 'not working'}`;
+      return `${['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][row.weekday] || ''} · ${row.works ? `${String(row.start_time).slice(0, 5)} to ${String(row.end_time).slice(0, 5)}` : 'not working'}`;
     case 'person_work_patterns':
       return `${v('person_id')} · from ${v('effective_from')}`;
     case 'person_day_hours':

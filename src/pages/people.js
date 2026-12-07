@@ -70,7 +70,7 @@ export async function renderPeople(main) {
     return h('tr', { class: p.active ? '' : 'inactive' },
       h('th', { class: 'sticky-col person-cell', scope: 'row' },
         h('div', { class: 'person-name' }, p.name, p.active ? null : h('span', { class: 'tag tag-muted' }, 'inactive'),
-          h('button', { type: 'button', class: 'pp-btn no-print', title: `Print this person (${p.name}) — this week`, 'aria-label': `Print this person: ${p.name}`,
+          h('button', { type: 'button', class: 'pp-btn no-print', title: `Print this person (${p.name}): this week`, 'aria-label': `Print this person: ${p.name}`,
             onclick: () => openPrintDialog({ people: people.data, iso: toISO(mondayOf(today())), period: 'week', layout: 'person', personIds: [p.id], ctxFor: printCtxFor, onTeam: printTeam }) }, '🖨')),
         p.job_title ? h('div', { class: 'muted small' }, p.job_title) : null,
         p.notes ? h('div', { class: 'muted small person-notes', title: p.notes }, p.notes) : null,
@@ -80,7 +80,7 @@ export async function renderPeople(main) {
           return h('td', { class: 'skill-cell' },
             has(p, m) ? h('span', { class: 'tick', 'aria-label': `${p.name} trained on ${m.name}` }, '✓') : h('span', { class: 'sr-only' }, 'not trained'));
         }
-        const input = h('input', { type: 'checkbox', 'aria-label': `${p.name} trained on ${m.name}`, title: `${p.name} — ${m.name}` });
+        const input = h('input', { type: 'checkbox', 'aria-label': `${p.name} trained on ${m.name}`, title: `${p.name}: ${m.name}` });
         input.checked = has(p, m);
         input.addEventListener('change', () => toggleSkill(p, m, input));
         return h('td', { class: 'skill-cell' }, input);
@@ -172,7 +172,7 @@ function hoursCard({ people, patterns, patternDays, personPatterns, settings, ad
 function editPerson(person, allModels, skillSet, onSaved, profiles = [], allPeople = []) {
   const canLink = profiles.length > 0 && (!allPeople.length || allPeople.some((x) => 'user_id' in x));
   const taken = new Set(allPeople.filter((x) => x.user_id && x.id !== person?.id).map((x) => x.user_id));
-  const login = h('select', {}, h('option', { value: '' }, '— none —'),
+  const login = h('select', {}, h('option', { value: '' }, '(none)'),
     profiles.filter((pr) => !taken.has(pr.id)).map((pr) => h('option', { value: pr.id }, pr.full_name ? `${pr.full_name} (${pr.email})` : pr.email)));
   login.value = person?.user_id || '';
   const name = h('input', { type: 'text', value: person?.name ?? '', required: true, maxlength: 80, autocomplete: 'off' });

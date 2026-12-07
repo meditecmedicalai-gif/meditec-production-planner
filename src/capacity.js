@@ -26,9 +26,13 @@
 //                  batch processed pump by pump, so it counts as 1 whatever its
 //                  quantity; only overlapping jobs are flagged.
 //
+// A job over several parts whose quantity is spread across them ("Quantity is: Spread across the
+// parts", quantity.js) counts each part's share in that part, not the whole quantity in every part.
+//
 // Jobs without a start time are NOT counted in the peak (we can't know when
 // they run); they are listed as "untimed" so their times can be added.
 import { intervalOf, pumpQtys } from './jobs.js';
+import { counted } from './quantity.js';
 
 /** Build the lookup structure from loaded rows. */
 export function capacityConfig({ areas = [], limits = [], limitModels = [], sharedTasks = [], models = [], tasks = [], equipment = [] }) {
@@ -140,7 +144,7 @@ const hhmmOf = (minutesSinceEpoch) => {
 export function capacityInWindow(jobs, cfg, from, to) {
   const tj = [];
   const untimed = [];
-  for (const j of jobs.flatMap(perModel)) {
+  for (const j of jobs.map(counted).flatMap(perModel)) {
     if (!testAreaOf(j, cfg)) continue;
     const [s, e] = intervalOf(j);
     if (!(e > from && s < to)) continue;
@@ -176,12 +180,13 @@ export function capacityInWindow(jobs, cfg, from, to) {
   const limits = cfg.limits.map((l) => ({ limit: l, area: cfg.areaById.get(l.test_area_id), peak: 0, at: null, max: l.max_pumps }));
   const models = new Map();
   const jobMsgs = new Map();
-  const flag = (active, keep, msg) => {
+  const jobFlags = new Map();   // the same, as data: { name, n, max, at, seq } (grouped in the job form)
+  const flag = (active, keep, msg, info) => {
     for (const j of active) {
       if (!keep(j)) continue;
       const key = j.id ?? j;
-      if (!jobMsgs.has(key)) jobMsgs.set(key, []);
-      if (!jobMsgs.get(key).includes(msg)) jobMsgs.get(key).push(msg);
+      if (!jobMsgs.has(key)) { jobMsgs.set(key, []); jobFlags.set(key, []); }
+      if (!jobMsgs.get(key).includes(msg)) { jobMsgs.get(key).push(msg); jobFlags.get(key).push(info); }
     }
   };
 
@@ -198,14 +203,15 @@ export function capacityInWindow(jobs, cfg, from, to) {
       const n = count(active, cfg, inArea);
       if (n > a.peak) Object.assign(a, { peak: n, at });
       if (a.series.at(-1)?.n !== n) a.series.push({ t: p - from, n });
-      if (n > a.max) flag(active, inArea, a.sequential ? `${a.label}: ${n} jobs overlap at ${at} — one pump at a time` : `${a.label}: ${n}/${a.max} pumps at ${at}`);
+      if (n > a.max) flag(active, inArea, a.sequential ? `${a.label}: ${n} jobs overlap at ${at} (one pump at a time)` : `${a.label}: ${n}/${a.max} pumps at ${at}`,
+        { name: a.label, n, max: a.max, at, seq: a.sequential });
     }
     for (const l of limits) {
       // limit groups apply within their own area
       const inLimit = (j) => l.limit.models.has(j.pump_model_id) && testAreaOf(j, cfg) === l.limit.test_area_id;
       const n = count(active, cfg, inLimit);
       if (n > l.peak) Object.assign(l, { peak: n, at });
-      if (n > l.max) flag(active, inLimit, `${l.limit.name}: ${n}/${l.max} on test at ${at}`);
+      if (n > l.max) flag(active, inLimit, `${l.limit.name}: ${n}/${l.max} on test at ${at}`, { name: l.limit.name, n, max: l.max, at, seq: false });
     }
     for (const m of new Set(active.map((j) => j.pump_model_id).filter(Boolean))) {
       const n = count(active, cfg, (j) => j.pump_model_id === m);
@@ -214,7 +220,7 @@ export function capacityInWindow(jobs, cfg, from, to) {
     }
   }
   for (const a of areas) if (!a.series.length || a.series[0].t > 0) a.series.unshift({ t: 0, n: 0 });
-  return { areas, limits, models, jobMsgs, untimed };
+  return { areas, limits, models, jobMsgs, jobFlags, untimed };
 }
 
 /** Capacity for one calendar day ("YYYY-MM-DD"). */
@@ -238,7 +244,7 @@ export function occupancyText(series, end = 24 * 60) {
   series.forEach((x, i) => {
     if (!x.n) return;
     const until = series[i + 1]?.t ?? end;
-    parts.push(`${fmt(x.t)}–${fmt(until)}: ${x.n}`);
+    parts.push(`${fmt(x.t)} to ${fmt(until)}: ${x.n}`);
   });
   return parts.join(' · ') || 'Nothing on test';
 }

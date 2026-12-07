@@ -30,7 +30,7 @@ test('negative correction ("−3, counted twice") lowers completed and Done goes
 
 test('completed can’t go below 0', () => {
   const s = state([log(2)]);
-  assert.match(logCheck(s, 'qt', -3), /below 0 — Quality testing has 2 done/);
+  assert.match(logCheck(s, 'qt', -3), /below 0: Quality testing has 2 done/);
   assert.equal(logCheck(s, 'qt', 0), 'Enter a whole number, not 0 (negative to correct).');
   // display is floored at 0 even if old data went negative
   assert.equal(state([log(2), log(-5)]).completed, 0);

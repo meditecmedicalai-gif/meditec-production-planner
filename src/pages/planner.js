@@ -1,4 +1,5 @@
 import { h, mount, toast, reportError, openModal, confirmDialog, field, loading, hhmm } from '../ui.js';
+import { shownQty, qtyText } from '../quantity.js';
 import { supabase } from '../supabase.js';
 import { auth } from '../auth.js';
 import { demandPanel, loadDemand, takePendingPlan, noteText } from './demand.js';
@@ -87,6 +88,8 @@ export async function loadRange(from, to) {
         .lte('work_date', to).or(`work_date.gte.${dayBefore},end_date.gte.${from}`)
         .order('start_time', { nullsFirst: true }).order('created_at');
       // newest columns first; fall back if a migration hasn't been run yet (011 → 009 → base)
+      const r016 = await run(`${JOB_COLUMNS}, pause_for_breaks, part_of, demand_id, qty_done, todo_id, work_minutes, part_locked, part_qty, qty_mode`);
+      if (!r016.error) return r016;
       const r013 = await run(`${JOB_COLUMNS}, pause_for_breaks, part_of, demand_id, qty_done, todo_id, work_minutes, part_locked`);
       if (!r013.error) return r013;
       const r00 = await run(`${JOB_COLUMNS}, pause_for_breaks, part_of, demand_id, qty_done, todo_id`);
@@ -255,7 +258,7 @@ export function makeCtx(data) {
       const s0 = Math.max(p.s, 0); const e0 = Math.min(p.e, 24 * 60);
       const day = personDay({ jobs: [], iso, isBg: () => false, hours: hrs });
       return day.breaks.filter((b) => s0 < b.e && b.s < e0)
-        .map((b) => `Works through ${first}’s ${b.label.toLowerCase()} (${fmtMin(b.s)}–${fmtMin(b.e)}) — not pausing for it.`);
+        .map((b) => `Works through ${first}’s ${b.label.toLowerCase()} (${fmtMin(b.s)} to ${fmtMin(b.e)}): not pausing for it.`);
     },
     /** Test capacity for a day (cached). */
     capDay(iso) {
@@ -271,7 +274,7 @@ export function makeCtx(data) {
       const eq = data.equipmentById.get(id);
       if (!eq) return null;
       const area = eq.test_area_id && data.capacity.areaById.get(eq.test_area_id);
-      if (area) return `${eq.name} (${area.capacity_mode === 'sequential' ? 'one at a time' : `shared — up to ${area.max_pumps} pumps`})`;
+      if (area) return `${eq.name} (${area.capacity_mode === 'sequential' ? 'one at a time' : `shared: up to ${area.max_pumps} pumps`})`;
       return eq.shareable ? `${eq.name} (can be shared)` : eq.name;
     },
     /** Equipment / person time clashes against the loaded week, as messages. */
@@ -355,7 +358,7 @@ export async function renderPlanner(main) {
     // only on the day it starts (someone has to set it up).
     if (absence && (!ctx.isBg(a) || iso === a.work_date)) warnings.push(`${person.name} is marked ${ABSENCE_TYPES[absence.absence_type] || 'absent'} this day.`);
     warnings.push(...ctx.clashWarnings(a, personById));
-    warnings.push(...(ctx.capDay(iso).jobMsgs.get(a.id) || []).map((m) => `Test capacity — ${m}`));
+    warnings.push(...(ctx.capDay(iso).jobMsgs.get(a.id) || []).map((m) => `Test capacity · ${m}`));
     return warnings;
   };
 
@@ -373,7 +376,7 @@ export async function renderPlanner(main) {
     return h('div', { class: 'cell-inner' },
       absence ? absenceBanner(absence, person) : hoursBanner(person, iso, hrs),
       skipped.map((r) => h('div', { class: 'skipped', title: `This recurring job was not added because the person is ${absence ? 'absent' : 'not working'}` },
-        '🔁 ', h('s', {}, r.title || data.taskById.get(r.task_id)?.name || 'Recurring job'), ` — skipped (${absence ? 'absent' : 'not working'})`)),
+        '🔁 ', h('s', {}, r.title || data.taskById.get(r.task_id)?.name || 'Recurring job'), `, skipped (${absence ? 'absent' : 'not working'})`)),
       attended.map((a) => chip(a, person, absence, iso)),
       background.length ? h('div', { class: 'bg-group' },
         h('span', { class: 'bg-group-label' }, h('span', { 'aria-hidden': 'true' }, '⏱'), ' Running in the background'),
@@ -404,11 +407,11 @@ export async function renderPlanner(main) {
     const tag = admin ? 'button' : 'div';
     if (!hrs.works) {
       const why = hrs.oneOff ? 'one-off' : hrs.pattern?.name;
-      return h(tag, { class: 'nonwork', title: `${person.name} is not working on ${fmtDayLong(fromISO(iso))}${why ? ` (${why})` : ''}${hrs.oneOff?.notes ? ` — ${hrs.oneOff.notes}` : ''}`, ...click },
+      return h(tag, { class: 'nonwork', title: `${person.name} is not working on ${fmtDayLong(fromISO(iso))}${why ? ` (${why})` : ''}${hrs.oneOff?.notes ? ` (${hrs.oneOff.notes})` : ''}`, ...click },
         'Not working', why ? h('span', { class: 'absence-note' }, why) : null);
     }
     if (hrs.oneOff) {
-      return h(tag, { class: 'hours-tag hours-oneoff', title: `${hoursText(hrs)} today${hrs.oneOff.notes ? ` — ${hrs.oneOff.notes}` : ''}`, ...click },
+      return h(tag, { class: 'hours-tag hours-oneoff', title: `${hoursText(hrs)} today${hrs.oneOff.notes ? ` (${hrs.oneOff.notes})` : ''}`, ...click },
         '⏰ ', oneOffText(hrs.oneOff), hrs.oneOff.notes ? h('span', { class: 'absence-note' }, hrs.oneOff.notes) : null);
     }
     if (hoursText(hrs) !== hoursText(usual) || hrs.override || (hrs.pattern && hrs.pattern.id !== usual.pattern?.id)) {
@@ -421,10 +424,10 @@ export async function renderPlanner(main) {
     const label = ABSENCE_TYPES[absence.absence_type] || absence.absence_type;
     const range = absence.start_date === absence.end_date
       ? fmtDate(fromISO(absence.start_date))
-      : `${fmtDate(fromISO(absence.start_date))} – ${fmtDate(fromISO(absence.end_date))}`;
+      : `${fmtDate(fromISO(absence.start_date))} to ${fmtDate(fromISO(absence.end_date))}`;
     return h(admin ? 'button' : 'div', {
       class: `absence absence-${absence.absence_type}`,
-      title: `${person.name}: ${label} (${range})${absence.notes ? ` — ${absence.notes}` : ''}`,
+      title: `${person.name}: ${label} (${range})${absence.notes ? `: ${absence.notes}` : ''}`,
       type: admin ? 'button' : false,
       onclick: admin ? () => editAbsence({ ctx, person, absence, onSaved: reload }) : false,
     }, label, absence.notes ? h('span', { class: 'absence-note' }, absence.notes) : null);
@@ -440,7 +443,7 @@ export async function renderPlanner(main) {
     const r = await moveWholeJob(ctx, d.a, { toDate: iso, personId: p.id, mode: data.overflowMode, fill: data.fillMode });
     if (!r.ok) return;
     const where = `${fmtDayShort(fromISO(iso))}${p.id !== d.a.person_id ? ` · ${p.name.split(' ')[0]}` : ''}`;
-    toast(r.parts && r.parts.length > 1 ? `Moved — ${splitText(r.parts, data.fillMode)}.` : `Moved to ${where}.`, 'success', [
+    toast(r.parts && r.parts.length > 1 ? `Moved. ${splitText(r.parts, data.fillMode)}.` : `Moved to ${where}.`, 'success', [
       { label: 'Undo', onClick: async () => { if (await restoreJob(r.before, r.headId)) reload(); } },
       { label: 'Edit', onClick: () => openWholeJob({ ctx, isoDays, personById, onSaved: reload, person: p }, r.headId) },
     ]);
@@ -472,12 +475,12 @@ export async function renderPlanner(main) {
     const office = task?.category === 'office';
     const forTodo = a.todo_id && todos.ready ? todos.items.find((x) => x.todo.id === a.todo_id) : null;
     const mixed = a.any_pump;   // several pumps: "Rework · QPro ×3, MediAir ×2, Mediflex ×1"
-    const label = (mixed ? [task?.name, pump, type?.name] : [pump, type?.name, task?.name, a.qty_target != null ? a.qty_target : null]).filter((x) => x != null).join(' · ');
+    const label = (mixed ? [task?.name, pump, type?.name] : [pump, type?.name, task?.name, a.qty_target != null ? shownQty(a) : null]).filter((x) => x != null).join(' · ');
     return h('button', {
       type: 'button',
       class: `chip ${bg ? 'chip-bg' : 'chip-att'} ${office ? 'chip-office' : ''} ${continuing ? 'chip-cont' : ''} ${warnings.length ? 'chip-warn' : ''} ${notes.length ? 'chip-note' : ''} ${a.any_pump ? 'chip-any' : ''}`,
       style: type ? `--type-color:${type.color}` : false,
-      title: [label, bg ? 'Runs in the background (unattended)' : 'Attended — the person works on this', time,
+      title: [label, bg ? 'Runs in the background (unattended)' : 'Attended: the person works on this', time,
         equip ? `Equipment: ${ctx.equipmentLabel(equip.id)}` : null, a.recurring_id ? 'Recurring job' : null, a.notes,
         ...warnings.map((w) => `⚠ ${w}`), ...notes.map((w) => `⏰ ${w}`)].filter(Boolean).join('\n'),
       onclick: () => openJob(a, person),
@@ -496,10 +499,12 @@ export async function renderPlanner(main) {
         type ? typeTag(type) : null,
         h('span', { class: 'chip-task' }, task?.name ?? '?'),
         mixed && pump ? h('span', { class: 'chip-mix' }, ` · ${pump}`) : null,
-        a.qty_target != null && !continuing && !(part && part.n > 1)
-          ? h('span', { class: 'chip-qty' }, mixed ? '' : `× ${a.qty_target}`, a.qty_done != null ? h('span', { class: 'chip-done' }, `${mixed ? ' ·' : ' ·'} ${a.qty_done} done`) : null) : null,
+        // a part of a job whose quantity is spread across its parts shows its own share ("× 6")
+        a.qty_target != null && ((!continuing && !(part && part.n > 1)) || (a.part_qty != null && !continuing))
+          ? h('span', { class: 'chip-qty', title: a.part_qty != null ? `This part: ${qtyText(a)}` : false }, mixed ? '' : `× ${shownQty(a)}`,
+            a.qty_done != null && !a.part_of ? h('span', { class: 'chip-done' }, ` · ${a.qty_done} done`) : null) : null,
       ),
-      equip || part || cover || forTodo ? h('span', { class: 'chip-meta' }, part ? h('span', { class: 'part-tag', title: `Continued job: part ${part.n} of ${part.total}` }, `↪ part ${part.n} of ${part.total}`) : null,
+      equip || part || cover || forTodo ? h('span', { class: 'chip-meta' }, part ? h('span', { class: 'part-tag', title: `Job over several parts: part ${part.n} of ${part.total}${a.part_qty != null ? `, ${qtyText(a)}` : ''}` }, `↪ part ${part.n} of ${part.total}`) : null,
         forTodo ? h('span', { class: 'demand-tag todo-tag', title: `For to-do: ${forTodo.todo.title}` }, '☑ to-do') : null,
         cover ? h('span', { class: 'demand-tag', title: `Covers demand: ${noteText(cover.note, demand)}${cover.note.needed_by ? ` by ${fmtDayShort(fromISO(cover.note.needed_by))}` : ''} · ${cover.state.planned}${cover.state.needed != null ? ` / ${cover.state.needed}` : ''} planned` }, '📋 demand') : null,
         equip ? h('span', { class: 'equip-tag' }, equip.name) : null) : null,
@@ -512,15 +517,15 @@ export async function renderPlanner(main) {
     const c = ctx.capDay(iso);
     const usual = personDay({ jobs: [], iso, isBg: () => false, hours: data.workHours.defaultFor(iso) });
     const win = viewRange(usual);
-    const span = (x) => `${fmtMin(x[0])}–${fmtMin(x[1])}`;
+    const span = (x) => `${fmtMin(x[0])} to ${fmtMin(x[1])}`;
     const pills = c.areas.filter((a, i) => i === 0 || a.peak > 0 || a.untimed.length).map((a) => {
       if (a.sequential) {
         // one at a time: a short "Bench busy / 13:30–17:00"; pumps and minutes per pump go in the popover
         const over = a.peak > 1;
         const name = a.label.replace(/ test bench$/i, '').replace(/^Medicare \/ Mediflex$/i, 'Bench') || 'Bench';
         const short = name === 'Bench' ? 'Bench' : `${name} bench`;
-        const lines = a.batches.map((b) => `${fmtMin(b.s)}–${fmtMin(b.e)} · ${ctx.pump(b.job) || 'Pumps'}${b.pumps ? ` · ${b.pumps} pumps` : ''}${b.perPump ? ` · ~${b.perPump} min each` : ''}`);
-        const tip = `${a.label} — one pump at a time.\n${lines.join('\n') || 'Free all day'}${over ? `\n⚠ ${a.peak} jobs overlap at ${a.at}` : ''}`;
+        const lines = a.batches.map((b) => `${fmtMin(b.s)} to ${fmtMin(b.e)} · ${ctx.pump(b.job) || 'Pumps'}${b.pumps ? ` · ${b.pumps} pumps` : ''}${b.perPump ? ` · ~${b.perPump} min each` : ''}`);
+        const tip = `${a.label}, one pump at a time.\n${lines.join('\n') || 'Free all day'}${over ? `\n⚠ ${a.peak} jobs overlap at ${a.at}` : ''}`;
         const pill = h('span', {
           class: `cap-pill cap-seq ${over ? 'cap-over' : a.busy.length ? 'cap-busy' : 'cap-ok'}`,
           title: graph ? false : tip,
@@ -532,7 +537,7 @@ export async function renderPlanner(main) {
         if (!graph) return pill;
         return h('span', { class: 'cap-wrap', tabindex: 0 }, pill,
           h('div', { class: 'cap-pop', role: 'tooltip' },
-            h('div', { class: 'cap-pop-title' }, `${a.label} — one pump at a time`),
+            h('div', { class: 'cap-pop-title' }, `${a.label}, one pump at a time`),
             lines.length ? h('ul', { class: 'cap-pop-list' }, lines.map((l) => h('li', {}, l))) : h('div', { class: 'cap-pop-text' }, 'Free all day'),
             over ? h('div', { class: 'cap-pop-text cap-pop-warn' }, `⚠ ${a.peak} jobs overlap at ${a.at}`) : null));
       }
@@ -552,12 +557,12 @@ export async function renderPlanner(main) {
     if (c.untimed.length) {
       pills.push(h('span', {
         class: 'cap-pill cap-near cap-untimed',
-        title: `Not counted — no times set:\n${c.untimed.map((u) => `• ${jobText(ctx, u.job)} (${personById.get(u.job.person_id)?.name || '—'})`).join('\n')}\nAdd start and end times so they count in the peak.`,
+        title: `Not counted: no times set:\n${c.untimed.map((u) => `• ${jobText(ctx, u.job)} (${personById.get(u.job.person_id)?.name || 'Unknown'})`).join('\n')}\nAdd start and end times so they count in the peak.`,
       }, h('span', { class: 'cap-pill-l' }, `⚠ ${c.untimed.length} untimed`), ' ', h('span', { class: 'cap-pill-t' }, 'add times')));
     }
     const detail = [...c.limits.map((l) => `${l.limit.name}: peak ${l.peak}/${l.max}${l.peak ? ` at ${l.at}` : ''}`),
       ...[...c.models.values()].map((m) => `${m.name}: ${m.peak} at ${m.at}`)].join('\n');
-    return h('div', { class: 'cap-cell', title: graph ? false : detail }, pills.length ? pills : h('span', { class: 'muted small' }, '—'));
+    return h('div', { class: 'cap-cell', title: graph ? false : detail }, pills.length ? pills : h('span', { class: 'muted small' }, 'None'));
   };
   const hasAreas = data.capacity.areas.length > 0;
 
@@ -585,9 +590,9 @@ export async function renderPlanner(main) {
 
   const printHeader = h('div', { class: 'print-only print-header' },
     h('div', {},
-      h('div', { class: 'print-title' }, view === 'day' ? `Production Room Planning — Day plan ${fmtDayLong(fromISO(viewDay))}` : `Meditec Production Room Planning — ${weekLabel}`),
+      h('div', { class: 'print-title' }, view === 'day' ? `Production Room Planning: Day plan ${fmtDayLong(fromISO(viewDay))}` : `Meditec Production Room Planning: ${weekLabel}`),
       hours ? h('div', { class: 'print-sub' },
-        `Hours ${hhmm(hours.work_start)}–${hhmm(hours.work_end)} · Break ${hhmm(hours.break_time)} · Lunch ${hhmm(hours.lunch_time)}${view === 'day' ? ' · green = free time' : ''}`) : null,
+        `Hours ${hhmm(hours.work_start)} to ${hhmm(hours.work_end)} · Break ${hhmm(hours.break_time)} · Lunch ${hhmm(hours.lunch_time)}${view === 'day' ? ' · green = free time' : ''}`) : null,
     ),
     h('div', { class: 'print-sub print-right' }, 'Meditec Medical Ltd', h('br'),
       `Printed ${fmtDate(new Date())} by ${auth.profile?.full_name || auth.profile?.email || ''}`),
@@ -803,9 +808,9 @@ function recurringPanel(ctx, personById, reload) {
             st.addEventListener('input', changed); et.addEventListener('input', changed);
             times = h('div', { class: 'recurring-times' },
               h('span', { class: 'rt-label' }, 'Time'), st, h('span', { 'aria-hidden': 'true' }, '→'), et, save,
-              !r.start_time ? h('span', { class: 'rt-hint' }, 'not set — all day') : null);
+              !r.start_time ? h('span', { class: 'rt-hint' }, 'not set: all day') : null);
           } else {
-            times = h('span', { class: 'muted small' }, r.start_time ? `${hm(r.start_time)}–${hm(r.end_time) || '…'}` : 'All day');
+            times = h('span', { class: 'muted small' }, r.start_time ? `${hm(r.start_time)} to ${hm(r.end_time) || '…'}` : 'All day');
           }
           return h('li', {}, h('div', { class: 'recurring-row' },
             h('div', { class: 'demand-row-main' },
@@ -848,15 +853,15 @@ function showAssignment(ctx, a, person, warnings) {
     title: `${person.name} · ${fmtDayLong(fromISO(a.work_date))}`,
     body: h('div', { class: 'stack' },
       h('dl', { class: 'details' },
-        h('dt', {}, 'Task'), h('dd', {}, task?.name ?? '—'),
-        h('dt', {}, 'Pump'), h('dd', {}, ctx.pump(a) ?? '—'),
-        h('dt', {}, 'Build type'), h('dd', {}, type ? typeTag(type) : '—'),
-        h('dt', {}, 'Quantity'), h('dd', {}, a.qty_target ?? '—'),
+        h('dt', {}, 'Task'), h('dd', {}, task?.name ?? 'Unknown'),
+        h('dt', {}, 'Pump'), h('dd', {}, ctx.pump(a) ?? 'None'),
+        h('dt', {}, 'Build type'), h('dd', {}, type ? typeTag(type) : 'None'),
+        h('dt', {}, 'Quantity'), h('dd', {}, a.qty_target != null ? qtyText(a) : 'None'),
         h('dt', {}, 'Time'), h('dd', {}, timeLabel(a, a.work_date) || 'All day'),
         h('dt', {}, 'Runs'), h('dd', {}, ctx.isBg(a) ? '⏱ In the background (unattended)' : 'Attended'),
-        h('dt', {}, 'Equipment'), h('dd', {}, ctx.equipmentById.get(a.equipment_id)?.name ?? '—'),
+        h('dt', {}, 'Equipment'), h('dd', {}, ctx.equipmentById.get(a.equipment_id)?.name ?? 'Unknown'),
         a.recurring_id ? [h('dt', {}, 'Repeats'), h('dd', {}, `🔁 ${r ? describeRepeat(r) : 'Recurring job'}`)] : null,
-        h('dt', {}, 'Notes'), h('dd', { class: 'pre' }, a.notes || '—'),
+        h('dt', {}, 'Notes'), h('dd', { class: 'pre' }, a.notes || 'None'),
       ),
       warnings.map((w) => h('p', { class: 'warn-box' }, `⚠ ${w}`)),
     ),
@@ -971,7 +976,7 @@ async function copyLastWeek({ ctx, monday, rows, onDone }) {
   const parts = [`Copy ${n} job${n === 1 ? '' : 's'} from last week into this week (same people, days and quantities).`];
   if (seriesToCopy.length) parts.push(`${seriesToCopy.length} of them run over several days: each is copied as one job and continues on the person’s next working days.`);
   if (existing) parts.push(`This week already has ${existing} job${existing === 1 ? '' : 's'}; the copies are added alongside them.`);
-  if (skippedRecurring) parts.push(`${skippedRecurring} recurring job${skippedRecurring === 1 ? ' is' : 's are'} not copied — they repeat by themselves.`);
+  if (skippedRecurring) parts.push(`${skippedRecurring} recurring job${skippedRecurring === 1 ? ' is' : 's are'} not copied (they repeat by themselves).`);
   if (skippedAbsent) parts.push(`${skippedAbsent} skipped because the person is absent.`);
   if (skippedInactive) parts.push(`${skippedInactive} skipped because a person, pump model, task, build type or equipment is inactive.`);
   if (!n) { toast(parts.slice(1).join(' ') || 'Nothing to copy.'); return; }
