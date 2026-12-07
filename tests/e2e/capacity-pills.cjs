@@ -94,7 +94,7 @@ async function checkContained(pg, cellSel, tag) {
       await checkContained(pg, '.cap-row td.day-cell', `week ${scheme} ${width}px`);
       const mon0 = pg.locator('.cap-row td.day-cell').nth(0);
       const pillText = (await mon0.locator('.cap-seq').innerText()).replace(/\s+/g, ' ');
-      ok(/^Bench busy 13:30–17:00$/.test(pillText), `${scheme} ${width}px: short bench label "${pillText}" (detail moved to the popover)`);
+      ok(/^Bench busy 13:30 to 17:00$/.test(pillText), `${scheme} ${width}px: short bench label "${pillText}" (detail moved to the popover)`);
       ok(!/pumps|min each/.test(pillText), `${scheme} ${width}px: no pump count / minutes in the pill itself`);
       if (width === 1280) {
         await mon0.locator('.cap-seq').hover(); await settle(pg, 150);

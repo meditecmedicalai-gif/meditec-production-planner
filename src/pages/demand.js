@@ -101,7 +101,7 @@ export function attribution(note, ctx) {
 
 /** "Mon 24 Nov · Irwin · Final assembly × 4" */
 const jobLine = (a, ctx) => [fmtDayShort(fromISO(a.work_date)) + (a.end_date && a.end_date > a.work_date ? ` → ${fmtDayShort(fromISO(a.end_date))}` : ''),
-  (ctx.personById.get(a.person_id)?.name || '—').split(' ')[0], ctx.taskById.get(a.task_id)?.name || 'Job'].join(' · ')
+  (ctx.personById.get(a.person_id)?.name || 'Unknown').split(' ')[0], ctx.taskById.get(a.task_id)?.name || 'Job'].join(' · ')
   + (a.qty_target != null ? ` × ${a.qty_target}` : '') + (a.qty_done != null ? ` · ${a.qty_done} done` : '');
 
 /** Two-colour bar: done = solid, planned-not-done = lighter. */
@@ -132,7 +132,7 @@ function stageRows(x) {
   const s = x.state;
   if (!s.stages || s.stages.length < 2) return null;
   return h('ul', { class: 'dc-stages', 'aria-label': 'Progress per stage' }, s.stages.map((st, i) => h('li', { class: i === s.stages.length - 1 ? 'is-last' : '' },
-    h('span', { class: 'st-name', title: i === s.stages.length - 1 ? 'Last stage — counts as planned / complete for this note' : '' }, st.name),
+    h('span', { class: 'st-name', title: i === s.stages.length - 1 ? 'Last stage: counts as planned / complete for this note' : '' }, st.name),
     bar(st.planned, st.done, s.needed, `${st.name}: ${st.done} done, ${st.planned} planned`),
     h('span', { class: 'st-num', title: plannedTitle(st) }, `${st.planned}${s.needed != null ? `/${s.needed}` : ''}`, st.done ? h('span', { class: 'st-done' }, ` · ${st.done} done`) : null))));
 }
@@ -148,7 +148,7 @@ function logHistory(x, ctx, onChanged) {
   const canFix = auth.isAdmin && ctx.progressReady && onChanged;
   const list = h('ul', { class: 'dc-logs', 'aria-label': 'Completed units logged' }, shown.map((l) => h('li', { class: l.qty < 0 ? 'log-neg' : '', 'data-log': l.id },
     h('span', {}, `${fmtDayShort(fromISO(l.work_date))} · ${l.qty > 0 ? '+' : '−'}${Math.abs(l.qty)} · ${ctx.nameOf(l.created_by).split(' ')[0]}`,
-      l.task_id && stageName(l.task_id) && x.state.stages.length > 1 ? ` · ${stageName(l.task_id)}` : '', l.note ? h('span', { class: 'muted' }, ` — ${l.note}`) : null),
+      l.task_id && stageName(l.task_id) && x.state.stages.length > 1 ? ` · ${stageName(l.task_id)}` : '', l.note ? h('span', { class: 'muted' }, `: ${l.note}`) : null),
     l.kind && l.kind !== 'log' ? h('span', { class: 'log-kind' }, l.kind === 'adjust' ? '(adjusted)' : '(correction)') : null,
     canFix ? h('button', { type: 'button', class: 'log-act', 'aria-label': `Edit entry ${l.qty}`, onclick: () => editLog(x, ctx, l, onChanged) }, 'Edit') : null,
     canFix ? h('button', { type: 'button', class: 'log-act', 'aria-label': `Delete entry ${l.qty}`, onclick: () => deleteLog(x, ctx, l, onChanged) }, 'Delete') : null)),
@@ -161,7 +161,7 @@ function logHistory(x, ctx, onChanged) {
 
 function dueLine(note, ctx, status, state) {
   const dw = dueWords(note.needed_by, ctx.todayISO);
-  if (state?.overdue && state.toDo) dw.text = `${dw.text} — ${state.toDo} still to do`; // "Overdue 2 days — 38 still to do"
+  if (state?.overdue && state.toDo) dw.text = `${dw.text}, ${state.toDo} still to do`; // "Overdue 2 days, 38 still to do"
   const qty = note.quantity != null ? `${note.quantity} needed` : 'Needed';
   return h('div', { class: 'dc-need' },
     h('span', { class: 'dc-need-txt' }, note.needed_by ? `${qty} by ${fmtDayShort(fromISO(note.needed_by))}` : `${qty} · no date`),
@@ -208,17 +208,17 @@ function options(rows, selectedId, blank) {
 export function editDemand(ctx, note, onSaved) {
   const isNew = !note;
   const x = note ? ctx.items.find((i) => i.note.id === note.id) : null;
-  const model = h('select', {}, options(ctx.models, note?.pump_model_id, '— General / not model-specific —'),
+  const model = h('select', {}, options(ctx.models, note?.pump_model_id, '(General / not model-specific)'),
     h('option', { value: '__any' }, 'Any / mixed pump (e.g. rental repairs)'));
   if (note?.any_pump) model.value = '__any';
   const defaultType = ctx.types.find((t) => t.is_default);
-  const type = h('select', {}, options(ctx.types, isNew ? defaultType?.id : note.build_type_id, '— Not specified —'));
+  const type = h('select', {}, options(ctx.types, isNew ? defaultType?.id : note.build_type_id, '(Not specified)'));
   const qty = h('input', { type: 'number', min: 0, step: 1, inputmode: 'numeric', value: note?.quantity ?? '' });
   const neededBy = h('input', { type: 'date', value: note?.needed_by ?? '' });
   const priority = h('select', {}, Object.entries(PRIORITIES).map(([k, v]) => h('option', { value: k, selected: k === (note?.priority ?? 'normal') }, v)));
   const auto = x ? STATUS_LABEL[x.state.auto] : 'Needs planning';
   const status = h('select', {},
-    h('option', { value: '' }, `Automatic — from the linked jobs${x ? ` (now: ${auto})` : ''}`),
+    h('option', { value: '' }, `Automatic: from the linked jobs${x ? ` (now: ${auto})` : ''}`),
     h('option', { value: 'done' }, 'Done (set by hand)'));
   status.value = note?.status_override || '';
   const comment = h('textarea', { rows: 3, maxlength: 1000, placeholder: 'e.g. Need 10 more for the NHS order by Friday; trial units for the new valve' }, note?.comment ?? '');
@@ -291,7 +291,7 @@ function logCompleted(x, ctx, onSaved) {
   const qty = h('input', { type: 'number', step: 1, inputmode: 'numeric', required: true });
   const date = h('input', { type: 'date', value: ctx.todayISO });
   const stage = h('select', {}, s.stages.map((st, i) => h('option', { value: st.taskId, selected: i === s.stages.length - 1 },
-    `${st.name}${i === s.stages.length - 1 ? ' (last stage)' : ''} — ${st.done} done`)));
+    `${st.name}${i === s.stages.length - 1 ? ' (last stage)' : ''}: ${st.done} done`)));
   const note = h('input', { type: 'text', maxlength: 200, placeholder: 'Optional, e.g. finished on the Saturday shift' });
   const modeAdd = h('input', { type: 'radio', name: 'logmode', value: 'add', checked: true });
   const modeSet = h('input', { type: 'radio', name: 'logmode', value: 'set' });
@@ -301,7 +301,7 @@ function logCompleted(x, ctx, onSaved) {
   const sync = () => {
     const st = s.stages.find((v) => v.taskId === stage.value);
     qtyField.querySelector('label').textContent = modeSet.checked ? `New total at ${st?.name || 'this stage'}` : 'Quantity done';
-    qtyField.querySelector('.hint').textContent = modeSet.checked ? `Now ${st?.done ?? 0} done — the difference is recorded as an “adjusted” entry.` : 'Negative to correct, e.g. −3 (counted twice).';
+    qtyField.querySelector('.hint').textContent = modeSet.checked ? `Now ${st?.done ?? 0} done, the difference is recorded as an “adjusted” entry.` : 'Negative to correct, e.g. −3 (counted twice).';
     hint.textContent = s.needed != null ? `${s.completed} of ${s.needed} done so far (last stage).` : `${s.completed} done so far.`;
   };
   for (const el of [modeAdd, modeSet, stage]) el.addEventListener('change', sync);
@@ -325,7 +325,7 @@ function logCompleted(x, ctx, onSaved) {
         if (modeSet.checked) {
           const a = adjustEntry(s, stage.value, n);
           if (a.error) { error.textContent = a.error; return false; }
-          q = a.delta; kind = 'adjust'; text = [a.note, text].filter(Boolean).join(' — ');
+          q = a.delta; kind = 'adjust'; text = [a.note, text].filter(Boolean).join(': ');
         } else {
           const msg = logCheck(s, stage.value, n);
           if (msg) { error.textContent = msg; return false; }
@@ -461,7 +461,7 @@ export function noteCard(x, ctx, { onChanged, onSamePage, compact = false } = {}
       h('div', { class: 'dc-row-main' },
         h('b', { class: 'dc-model' }, modelName(n, ctx)), type ? typeTag(type) : null,
         dueLine(n, ctx, s.status, s), progress(x),
-        s.tooLate ? h('span', { class: 'dc-late' }, `⚠ Planned too late — ${fmtDayShort(fromISO(s.lastFinish))}`) : null,
+        s.tooLate ? h('span', { class: 'dc-late' }, `⚠ Planned too late: finishes ${fmtDayShort(fromISO(s.lastFinish))}${s.lateQty ? ` (${s.lateQty} of them after the needed-by date)` : ''}`) : null,
         n.priority !== 'normal' ? priorityBadge(n.priority) : null,
         n.comment ? h('span', { class: 'dc-row-comment', title: n.comment }, n.comment) : null),
       h('div', { class: 'dc-row-actions' }, planBtn,
@@ -474,7 +474,7 @@ export function noteCard(x, ctx, { onChanged, onSamePage, compact = false } = {}
     dueLine(n, ctx, s.status, s),
     progress(x),
     stageRows(x),
-    s.tooLate ? h('p', { class: 'dc-late' }, `⚠ Planned too late — ${fmtDayShort(fromISO(s.lastFinish))}`) : null,
+    s.tooLate ? h('p', { class: 'dc-late' }, `⚠ Planned too late: finishes ${fmtDayShort(fromISO(s.lastFinish))}${s.lateQty ? ` (${s.lateQty} of them after the needed-by date)` : ''}`) : null,
     h('div', { class: 'dc-meta' }, priorityBadge(n.priority), h('span', { class: 'muted small' }, attribution(n, ctx))),
     comment,
     s.jobs.length ? h('ul', { class: 'dc-jobs', 'aria-label': 'Linked jobs' }, s.jobs.map((a) => h('li', {}, jobLine(a, ctx)))) : null,

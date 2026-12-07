@@ -52,7 +52,7 @@ export function freeSlotsText(series, max, from = 0, to = 24 * 60) {
     const last = parts.at(-1);
     if (last && last.free === free) last.e = e; else parts.push({ s: Math.max(p.t, from), e, free });
   });
-  return parts.map((p) => `${fmt(p.s)}–${fmt(Math.min(p.e, to))} ${p.free} free`).join(' · ');
+  return parts.map((p) => `${fmt(p.s)} to ${fmt(Math.min(p.e, to))} ${p.free} free`).join(' · ');
 }
 
 const hoursBetween = (T0, T1) => { const out = []; for (let m = Math.ceil(T0 / 60) * 60; m <= T1; m += 120) out.push(m); return out; };
@@ -60,7 +60,7 @@ const hoursBetween = (T0, T1) => { const out = []; for (let m = Math.ceil(T0 / 6
 /** Hover / focus popover for the capacity row: graph + text. */
 export function occupancyPopover(a, { T0, T1 }) {
   return h('div', { class: 'cap-pop', role: 'tooltip' },
-    h('div', { class: 'cap-pop-title' }, `${a.label} — pumps on test across the day (limit ${a.max})`),
+    h('div', { class: 'cap-pop-title' }, `${a.label}, pumps on test across the day (limit ${a.max})`),
     h('div', { class: 'cap-pop-graph' }, occupancySvg(a.series, { max: a.max, T0, T1, height: 70, label: a.label })),
     h('div', { class: 'cap-pop-scale' }, hoursBetween(T0, T1).map((m) => h('span', { style: `left:${((m - T0) / (T1 - T0)) * 100}%` }, fmt(m).replace(':00', '')))),
     h('div', { class: 'cap-pop-text' }, occupancyText(a.series)),

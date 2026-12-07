@@ -69,7 +69,7 @@ const trimBreaks = (t, brk, min) => { let x = t; for (let moved = true; moved;) 
  * fill: 'gaps' (default) or 'block' (one block per day) — see the top of this file.
  * → [{ date, start, end, work, paused, locked }] in time order
  */
-export function planSeries({ date, start = null, total, pause = true, dayInfo, fixed = [], maxDays = 90, fill = 'gaps', after = null }) {
+export function planSeries({ date, start = null, total, pause = true, dayInfo, fixed = [], maxDays = 90, fill = 'gaps', after = null, maxPart = null }) {
   const out = fixed.map((p) => {
     const info = dayInfo(p.date);
     const work = workBetween(p.start, p.end, pause && info ? info.breaks : [], pause);
@@ -87,22 +87,28 @@ export function planSeries({ date, start = null, total, pause = true, dayInfo, f
     let obstacles = [...(info.busy || []), ...out.filter((p) => p.date === iso).map((p) => [p.start, p.end])];
     // the start you chose stands, even if something else is booked then (that shows as a clash)
     if (firstPiece) obstacles = obstacles.filter(([s0, e0]) => !(s0 <= from && e0 > from));
+    let placed = false;
     for (const [g0, ge] of freeGaps(from, info.we, obstacles)) {
-      const gs = firstPiece && g0 === from ? g0 : skipBreaks(g0, brk);   // a part doesn't start in a break
-      if (ge <= gs) continue;
-      const avail = workBetween(gs, ge, brk, pause);
-      if (avail <= 0) continue;
-      firstPiece = false;
-      if (left <= avail) {
-        const { end, paused } = addWork(gs, left, brk);
-        out.push({ date: iso, start: gs, end, work: left, paused, locked: false });
-        left = 0;
-        break;
+      let gs = firstPiece && g0 === from ? g0 : skipBreaks(g0, brk);     // a part doesn't start in a break
+      // maxPart: no part longer than this (more, shorter parts, e.g. to test fewer pumps at once)
+      while (left > 0 && ge > gs && !(fill === 'block' && placed)) {
+        const avail = workBetween(gs, ge, brk, pause);
+        if (avail <= 0) break;
+        firstPiece = false;
+        const take = Math.min(left, avail, maxPart || Infinity);
+        if (take === left || take < avail) {
+          const { end, paused } = addWork(gs, take, brk);
+          out.push({ date: iso, start: gs, end, work: take, paused, locked: false });
+          left -= take; placed = true;
+          gs = skipBreaks(end, brk);
+          continue;
+        }
+        const e = trimBreaks(ge, brk, gs);                                // nor end in one
+        out.push({ date: iso, start: gs, end: e, work: avail, paused: breakMinutes(gs, e, brk), locked: false });
+        left -= avail; placed = true;
+        gs = ge;
       }
-      const e = trimBreaks(ge, brk, gs);                                  // nor end in one
-      out.push({ date: iso, start: gs, end: e, work: avail, paused: breakMinutes(gs, e, brk), locked: false });
-      left -= avail;
-      if (fill === 'block') break;
+      if (left <= 0 || (fill === 'block' && placed)) break;
     }
     firstPiece = false;
   }
@@ -156,10 +162,10 @@ export function totalOf(rows, dayInfo, pause = true) {
 // ------------------------------------------------------------------ changes to a whole job
 /** New start and/or total (the job form): re-flow from the (new) first start. Locks are
  *  kept only while the start date stays the same. */
-export function editJob({ current = [], date, start, total, pause = true, dayInfo, keepLocks = true, fill = 'gaps' }) {
+export function editJob({ current = [], date, start, total, pause = true, dayInfo, keepLocks = true, fill = 'gaps', maxPart = null }) {
   const sameStart = current[0] && current[0].date === date;
   const fixed = keepLocks && sameStart ? current.slice(1).filter((p) => p.locked) : [];
-  return planSeries({ date, start, total, pause, dayInfo, fixed, fill });
+  return planSeries({ date, start, total, pause, dayInfo, fixed, fill, maxPart });
 }
 
 /** Move the whole job so that part `index` lands on `toDate` (drag-and-drop, date of any
@@ -205,10 +211,11 @@ export function removePart({ current, index, pause = true, dayInfo }) {
  * Turn planned parts into the rows to save, re-using the existing rows in date order
  * (update), adding only what is missing (insert) and removing the rest (delete).
  * `values` are the fields shared by every part. Part 1 carries the total work time,
- * units done and the demand link counts once (on part 1).
+ * units done and the demand link counts once (on part 1). `shares` = each part's share of the
+ * quantity (quantity.js), or null for the full quantity on every part; leave it out to not touch it.
  * → { rows: [{ id?, ...fields }], remove: [ids] }   rows[0] is part 1.
  */
-export function diffParts(existing, parts, values, { total = null } = {}) {
+export function diffParts(existing, parts, values, { total = null, shares = undefined } = {}) {
   const old = [...existing];
   const rows = parts.map((p, i) => {
     const row = {
@@ -223,6 +230,8 @@ export function diffParts(existing, parts, values, { total = null } = {}) {
     if (i > 0) row.qty_done = null;
     else if ('qty_done' in values) row.qty_done = values.qty_done ?? null;
     else delete row.qty_done;
+    // each part's share of the quantity (quantity spread across the parts, migration 016); null = the full quantity
+    if (shares !== undefined) row.part_qty = shares && parts.length > 1 ? shares[i] ?? null : null;
     if (old[i]?.id) row.id = old[i].id;
     return row;
   });

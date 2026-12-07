@@ -109,7 +109,7 @@ const isPortraitA4 = (p) => Math.abs(p.w - 595.3) < 3 && Math.abs(p.h - 841.9) <
 
   // ---- (a) normal week: Amira, Chloe (empty week)
   await choosePeople(pg, ['pA', 'pC']);
-  ok(/✓ 2 pages — one per person, everything fits/.test(await dlg(pg).locator('.pp-fit').textContent()), 'dialog: "✓ 2 pages — one per person, everything fits"');
+  ok(/✓ 2 pages, one per person, everything fits/.test(await dlg(pg).locator('.pp-fit').textContent()), 'dialog: "✓ 2 pages — one per person, everything fits"');
   let r = await printToPdf(pg, 'print-a-week', async () => {
     const amira = pg.locator('.pp-root .pp-page').first();
     const at = (await amira.textContent()).replace(/\s+/g, ' ');
@@ -123,13 +123,13 @@ const isPortraitA4 = (p) => Math.abs(p.w - 595.3) < 3 && Math.abs(p.h - 841.9) <
   ok(await pg.evaluate(() => window.__prints) === 1, 'Print opens the browser print (window.print)');
   ok(r.pages.length === 2 && r.pages.every(isLandscapeA4), `(a) normal week: exactly one A4 landscape page per person (${r.pages.length} pages)`);
   ok(a.unclipped, '(a) nothing clipped on any page');
-  ok(/Amira Khan/.test(a.at) && /Senior assembler/.test(a.at) && /Hours: Mon 08:30–16:30 · Tue 08:30–14:00 · Wed–Fri 08:30–16:30/.test(a.at) && /Printed by Prince/.test(a.at) && /Week \d+/.test(a.at),
+  ok(/Amira Khan/.test(a.at) && /Senior assembler/.test(a.at) && /Hours: Mon 08:30 to 16:30 · Tue 08:30 to 14:00 · Wed to Fri 08:30 to 16:30/.test(a.at) && /Printed by Prince/.test(a.at) && /Week \d+/.test(a.at),
     '(a) header: name, role, hours, week, printed by + when');
   ok(a.jobs === 12, `(a) all 11 jobs, the overnight soak on both days (${a.jobs} lines)`);
   ok(/Rework · QPro ×3, MediAir ×2(?! ×5)/.test(a.at), '(a) mixed pumps printed per model: "Rework · QPro ×3, MediAir ×2"');
   ok(/15:00 → 08:00 \+1/.test(a.at) && /cont\. → 08:00/.test(a.at), '(a) overnight job: "15:00 → 08:00 +1", then "cont. → 08:00"');
   ok(/Sub-assembly · QPro 2000 ×5/.test(a.at) && /Production/.test(a.at) && /Quality Check/.test(a.at) && /⏱/.test(a.at) && /💻/.test(a.at) && /Weekly production meeting/.test(a.at), '(a) task, pump + quantity, build type, station, ⏱ background, 💻 office, notes');
-  ok(/08:30–10:30.*10:45–12:30.*13:00–14:00/.test(a.at), '(a) jobs in time order with start–end');
+  ok(/08:30 to 10:30.*10:45 to 12:30.*13:00 to 14:00/.test(a.at), '(a) jobs in time order with start–end');
   ok(/Holiday/.test(a.at) && /Booked in October/.test(a.at) && /⏰ Leaving 14:00/.test(a.at), '(a) absence and one-off hours change');
   ok(/busy/.test(a.at) && a.bars >= 3, '(a) a daily busy / free line');
   ok(/busy.*free.*production.*office.*units/.test(a.at.slice(a.at.lastIndexOf(' busy') - 12)), '(a) totals: busy, free, production, office, units');
@@ -180,7 +180,7 @@ const isPortraitA4 = (p) => Math.abs(p.w - 595.3) < 3 && Math.abs(p.h - 841.9) <
   ok(r.pages.length === 1 + zPages, `PDF: Amira 1 page + Zoe ${zPages} pages (${r.pages.length})`);
   ok(r.seen.jobs === 12 + 150 && r.seen.unclipped, `nothing lost or clipped: all 161 jobs are on the pages (${r.seen.jobs} lines)`);
   ok(r.seen.cont === zPages - 1, '"Continued on next page" at the bottom of each page that continues');
-  if (r.text) ok(/Continued on next page/.test(r.text) && /Zoe Long — continued \(page 2\)/.test(r.text), 'PDF text: "Continued on next page" and "Zoe Long — continued (page 2)"');
+  if (r.text) ok(/Continued on next page/.test(r.text) && /Zoe Long, continued \(page 2\)/.test(r.text), 'PDF text: "Continued on next page" and "Zoe Long — continued (page 2)"');
   await cleanup(pg);
 
   // ---- whole team (current layout) still prints the planner

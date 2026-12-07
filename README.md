@@ -62,7 +62,12 @@ Live site (once deployed): `https://meditecmedicalai-gif.github.io/meditec-produ
    [`014_mixed_pumps.sql`](supabase/migrations/014_mixed_pumps.sql) (the "Allows mixed pumps" task setting —
    on for Repair and Rework — and the rules for a quantity per pump model on one job), then
    [`015_continued_parts_gaps.sql`](supabase/migrations/015_continued_parts_gaps.sql) (continued parts fit around
-   existing work: the "Continued parts" setting, and "parts of a job never overlap" instead of "one part per day").
+   existing work: the "Continued parts" setting, and "parts of a job never overlap" instead of "one part per day"), then
+   [`016_quantity_across_parts.sql`](supabase/migrations/016_quantity_across_parts.sql) ("Quantity is": spread across
+   the parts or all at once, and each part's share). Then run
+   [`supabase/tests/report_016_ends_on.sql`](supabase/tests/report_016_ends_on.sql) (read-only): it lists attended
+   jobs with an end date that still run as one block on top of the person's other work. Open each one and click
+   **Convert to parts** (see *Quantity across parts* below). If you ever re-run 013 or 015, run 016 again after it.
 
 ### 3. Lock down sign-in
 1. **Authentication → Sign In / Providers** (called *Providers* in some versions):
@@ -249,7 +254,8 @@ Pumps are tested several at a time, so the planner adds up the pumps on test tha
   `npm run test:parts` checks jobs over several days (auto split, edit any part, move, drag, adjust, delete, copy),
   `npm run test:corrections` checks corrections to completed units, `npm run test:mixed` checks mixed pumps on one
   job, `npm run test:gaps` checks continued parts fitting
-  around existing work, `npm run test:print` prints real PDFs (one page per person; 40+ jobs; a 15-job day; a week too big for one
+  around existing work, `npm run test:qty` checks jobs over several days as parts, each part's share of the quantity,
+  grouped warnings and *Start at next free time*, `npm run test:print` prints real PDFs (one page per person; 40+ jobs; a 15-job day; a week too big for one
   page), `npm run test:print-times` checks printed times never overlap the task text, and `npm run test:unit` runs the unit tests
   for the re-flow logic and corrections (`tests/unit/`, plain Node — no browser needed)
   (all need Playwright:
@@ -356,7 +362,7 @@ Under *Timing & equipment* in the job form:
   moves out: Irwin 10:00 + 2h work with a break 10:30–10:45 → **"Ends 12:15 (incl. 15 min break)"**. Busy / free,
   the Day timeline (the break shows inside the job block), the export (Duration = work time) and test capacity
   all use the adjusted times. **Background jobs don't pause** — they run through breaks.
-- **One summary line**, updated as you type: "Irwin · Mon 10:00–12:15 (incl. break) · within hours ✓".
+- **One summary line**, updated as you type: "Irwin · Mon 10:00 to 12:15 (incl. break) · within hours ✓".
   - Runs past their finish → what happens is set in **Settings → Planner → "When a job runs past finish time"**:
     - **Continue next working day** (default): split **automatically, no prompt** — e.g. 15:30–16:30 today then
       08:30–09:30 on their next working day, skipping weekends, non-working days and absences. A notice says
@@ -366,18 +372,48 @@ Under *Timing & equipment* in the job form:
     - **Allow overtime**: kept on one day past the finish (the form can still continue it next working day).
   - Starts before their start → **Move to 08:30** (keeps the length).
 - **Runs over several days** — tick it to show **Ends on** (with a *Clear* button). Hidden otherwise, so a stray
-  key in a date box can't turn a 10:00–11:00 job into "10:00 → 11:00 next day". Attended multi-day jobs only count
-  the person's **working hours each day**, not overnight; background ones run continuously. An end time earlier
-  than the start (e.g. 16:00 → 08:00) still means overnight. The job appears on every day it covers ("16:00 → 08:00
-  next day" on the first day, "cont. from Mon 16:00 · ends 08:00" after). Quantities count once, on the start day.
+  key in a date box can't turn a 10:00 to 11:00 job into "10:00 → 11:00 next day".
+  - **Attended jobs** (the person works on it): the time from the start to the end date becomes **work time within
+    the person's hours** (e.g. Tue 13:30 to Thu 17:00 = 3h + 7h 15m + 7h 15m) and is saved as **parts that fill
+    their free time**, exactly like continued parts: around their other jobs (Repair 09:00 to 10:30, Assessment
+    10:45 to 13:00 …), never on top of them. The form shows "… = work time 17h 30m within Sam's hours: 6 parts over
+    4 working days, fitted around other work ✓" and **Where the parts will land** before you save. When other work
+    takes their time, it says so: "Finishes Fri 15:45, after the end date, because Sam has other work on these days."
+  - **Background jobs** (soak tests): stay **one continuous block** (they run overnight and don't keep anyone busy).
+    An end time earlier than the start (e.g. 16:00 → 08:00) still means overnight; the job appears on every day it
+    covers ("16:00 → 08:00 next day" on the first day, "cont. from Mon 16:00 · ends 08:00" after).
+  - **Jobs saved before this** (attended, one block) stay as they are until you open them: the form says
+    "⚠ Runs as one block … on top of Sam's other work", shows where the parts would land, and offers
+    **Convert to parts** (the notice has **Undo**). `report_016_ends_on.sql` lists them all.
+
+### Quantity across parts
+When a job is split into parts, **Quantity is** (in the job form, shown once a job has more than one part):
+- **Spread across the parts** (default for attended jobs): each part gets a share in proportion to its work time,
+  rounded to whole pumps, the total unchanged, e.g. ×15 over parts of 3h, 30m, 3h 30m … → ×3, ×0, ×3 … Each part
+  shows its share ("Part 2 · ×3"; on the planner chip "× 3"; tooltip "3 of 15 (this part)"). **Edit a share by hand**
+  in the parts list: the others adjust to keep the total. Test capacity, the weekly summary, Today, demand linking
+  and the Excel export use each part's share. Units done stay once per job (on part 1).
+- **All at once, same pumps the whole time** (default for background soak tests): every part counts the full
+  quantity.
+- If a part's share is still over a test limit, the form warns before saving and offers **Split into more parts**
+  (shorter parts, fewer pumps each) or **Reduce quantity per day** (each part takes what fits; the rest moves to
+  parts with room).
+
+### Warnings in the job form
+Warnings are grouped, **one line per kind**, most important first: overlaps and outside hours, then test capacity
+and stations, then notes (e.g. training). A line with several details opens to show them, e.g.
+"Test capacity over the limit on Tue 8, Wed 9, Thu 10 Dec (Quality Check 15/7, MediAir + Simplex 15/6)".
+Overlaps: "Overlaps 2 jobs on Wed: Repair 09:00, Assessment 10:45", with **Start at next free time** (moves part 1
+to the person's next free slot and re-flows the rest). App text uses commas, colons or brackets, not dashes, and
+"to" between times.
 
 ### Jobs over several days are ONE job
 A job continued over several working days is one job with parts (shown "↪ part 1 of 2"):
 - **Total work time is stored once**, on part 1; each part only has its own times. Quantity, units done and demand
   counting are once per job.
 - **Opening any part opens the whole job** — *Edit job · over 2 days*, with *Starts on* (part 1's date), the start
-  time, the **total** work time and every part: "Total work time 3h · Part 1 Tue 15:00–16:30 · Part 2 Wed
-  08:30–10:00".
+  time, the **total** work time and every part: "Total work time 3h · Part 1 Tue 15:00 to 16:30 · Part 2 Wed
+  08:30 to 10:00".
 - **Every change re-flows the whole job from its first start** using the person's hours, re-using the job's parts:
   existing parts are updated or removed, new ones added only if needed. **Parts of one job never overlap** (the
   database refuses that); a day may hold two parts when one fits around another job. Changing the work time edits the job's total — it is never applied
@@ -607,3 +643,4 @@ This is a planning aid, not a controlled QMS record.
 16. ✅ Mixed pumps on one job (Repair, Rework): a quantity per pump model, counted per model everywhere
 17. ✅ Print: one page per person (week landscape / day portrait), automatically fitted to one A4 page
 18. ✅ Continued parts fit around existing work (fill free gaps / one block per day), re-flow when work is added
+19. ✅ Attended multi-day jobs as parts in free time, quantity across parts (shares), grouped warnings, Start at next free time

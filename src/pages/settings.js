@@ -32,7 +32,7 @@ export async function renderSettings(main, ctx) {
 
 // ------------------------------------------------------------ planner
 export const OVERFLOW = {
-  continue: ['Continue next working day', 'Split it automatically onto the person’s next working day(s) — skipping days off, absences and weekends — and show a notice with Undo.'],
+  continue: ['Continue next working day', 'Split it automatically onto the person’s next working day(s), skipping days off, absences and weekends, and show a notice with Undo.'],
   ask: ['Ask me', 'Show the choices in the job form: continue next working day, keep as overtime, or shorten.'],
   overtime: ['Allow overtime', 'Keep it on one day past the person’s finish time (you can still choose “Continue next working day” in the form).'],
 };
@@ -72,7 +72,7 @@ async function renderPlannerSettings(card) {
     h('p', { class: 'muted small' }, 'A job continued over several days stays ONE job: editing any part opens the whole job, and moving it moves every part. Continued parts start at the person’s next free time and fit around their other jobs (background ⏱ jobs don’t block).'));
 }
 export const FILL = {
-  gaps: ['Fill free gaps', 'Each day, the work goes into every free gap in turn — a day’s part may be split around another job (e.g. 08:30–10:00, then 11:30–12:15).'],
+  gaps: ['Fill free gaps', 'Each day, the work goes into every free gap in turn: a day’s part may be split around another job (e.g. 08:30 to 10:00, then 11:30 to 12:15).'],
   block: ['One block per day', 'Each day gets one block, in the first free gap; the rest continues on the next working day.'],
 };
 
@@ -94,7 +94,7 @@ async function renderPatterns(card, ctx) {
   const onlyDefault = patterns.data.filter((p) => p.is_default).length <= 1;
 
   const setActive = async (p, active) => {
-    if (!active && p.is_default) { toast('The default pattern can’t be deactivated — make another pattern the default first.', 'error'); return; }
+    if (!active && p.is_default) { toast('The default pattern can’t be deactivated: make another pattern the default first.', 'error'); return; }
     const { error } = await supabase.from('work_patterns').update({ active }).eq('id', p.id);
     if (!reportError(error, 'Saving')) reload();
   };
@@ -108,7 +108,7 @@ async function renderPatterns(card, ctx) {
   mount(card,
     h('div', { class: 'card-head' }, h('h2', {}, 'Work patterns'),
       h('button', { class: 'btn btn-primary btn-sm', onclick: () => editPattern({ pattern: null, days: [], onSaved: reload }) }, '+ New pattern')),
-    h('p', { class: 'muted small' }, 'Named working hours (start, finish, break and lunch), which can differ per weekday and mark non-working days. The default pattern applies to anyone without one. Give each person their pattern — and any personal changes — on the People page.'),
+    h('p', { class: 'muted small' }, 'Named working hours (start, finish, break and lunch), which can differ per weekday and mark non-working days. The default pattern applies to anyone without one. Give each person their pattern, and any personal changes, on the People page.'),
     h('ul', { class: 'ref-list pattern-list' }, patterns.data.map((p) => h('li', { class: p.active ? '' : 'inactive' },
       h('div', { class: 'ref-main' },
         h('b', { class: 'ref-name' }, p.name),
@@ -184,7 +184,7 @@ const MODELS = {
   // production stages (migration 012)
   extraActions: (row, reload) => (stageCtx.ready ? h('button', { class: 'btn btn-sm', title: `Production stages for ${row.name}`, onclick: () => editStages(row, reload) },
     `Stages${stageCtx.count(row.id) ? ` (${stageCtx.count(row.id)})` : ''}`) : null),
-  extraBadge: (row) => (stageCtx.ready && stageCtx.count(row.id) ? h('span', { class: 'tag', title: 'Production stages — the last one counts as complete for demand' }, stageCtx.summary(row.id)) : null),
+  extraBadge: (row) => (stageCtx.ready && stageCtx.count(row.id) ? h('span', { class: 'tag', title: 'Production stages: the last one counts as complete for demand' }, stageCtx.summary(row.id)) : null),
 };
 
 const BUILD_TYPES = {
@@ -210,8 +210,8 @@ const TASKS = {
     { key: 'requires_pump', label: 'Requires a pump model', badge: 'needs pump' },
     { key: 'counts_as_output', label: 'Counts as output (units produced)', badge: 'counts as output', accent: true },
     { key: 'is_background', label: 'Background / unattended (runs while the person does other work, e.g. soak test). Can be overridden per job.', badge: '⏱ background' },
-    { key: 'is_testing', label: 'Testing task — counts towards test capacity (quantity = pumps on test)', badge: '🧪 testing' },
-    { key: 'allows_any_pump', label: 'Allows mixed pumps (several pump models on one job, each with a quantity — e.g. Repair, Rework)', badge: 'mixed pumps' },
+    { key: 'is_testing', label: 'Testing task: counts towards test capacity (quantity = pumps on test)', badge: '🧪 testing' },
+    { key: 'allows_any_pump', label: 'Allows mixed pumps (several pump models on one job, each with a quantity, e.g. Repair, Rework)', badge: 'mixed pumps' },
   ],
   extraFields: [
     { key: 'category', label: 'Category', type: 'select', options: () => [{ id: 'production', name: 'Production', active: true }, { id: 'office', name: 'Office / non-production', active: true }],
@@ -226,12 +226,12 @@ const EQUIPMENT = {
   help: 'Jobs can be linked to one item; the planner warns when the same item is booked at overlapping times. Link a station to a test area to count the pumps booked on it towards that area.',
   columns: '*', // includes "shareable" (migration 010)
   flags: [
-    { key: 'shareable', label: 'Can be shared — several jobs at the same time without a double-booking warning. (Stations linked to a test area follow its capacity mode instead: “Simultaneous” is shared, “One at a time” is not.)', badge: '⇄ can be shared' },
+    { key: 'shareable', label: 'Can be shared: several jobs at the same time without a double-booking warning. (Stations linked to a test area follow its capacity mode instead: “Simultaneous” is shared, “One at a time” is not.)', badge: '⇄ can be shared' },
   ],
   extraFields: [
     { key: 'notes', label: 'Notes', hint: 'Optional, e.g. location or capacity', maxlength: 80 },
     { key: 'test_area_id', label: 'Test area (station)', type: 'select', options: () => areaList,
-      hint: 'Jobs booked on this station count towards this test area — for any task with a pump quantity.',
+      hint: 'Jobs booked on this station count towards this test area, for any task with a pump quantity.',
       show: (v) => (v ? `🧪 counts towards ${areaList.find((a) => a.id === v)?.name || 'test area'}` : null) },
   ],
 };
@@ -337,7 +337,7 @@ function editRef(cfg, row, onSaved, nextSortOrder) {
       ? h('input', { type: 'color', value: row?.[x.key] ?? x.default, class: 'color-input' })
       : x.type === 'select'
         ? (() => {
-            const sel = h('select', {}, x.noBlank ? null : h('option', { value: '' }, '— none —'),
+            const sel = h('select', {}, x.noBlank ? null : h('option', { value: '' }, '(none)'),
               x.options().filter((o) => o.active !== false || o.id === row?.[x.key]).map((o) => h('option', { value: o.id }, o.name)));
             sel.value = row?.[x.key] ?? x.default ?? '';
             return sel;
@@ -408,10 +408,10 @@ async function renderTestAreas(card, reloadAll) {
         h('div', {},
           h('b', { class: 'ref-name' }, a.name),
           a.capacity_mode === 'sequential'
-            ? h('span', { class: 'tag tag-accent' }, 'one at a time — a job counts as 1, whatever the quantity')
-            : h('span', { class: 'tag tag-accent' }, `max ${a.max_pumps} at once — absolute for this area`),
+            ? h('span', { class: 'tag tag-accent' }, 'one at a time: a job counts as 1, whatever the quantity')
+            : h('span', { class: 'tag tag-accent' }, `max ${a.max_pumps} at once, absolute for this area`),
           a.active ? null : h('span', { class: 'tag tag-muted' }, 'inactive'),
-          h('div', { class: 'muted small' }, `Stations: ${stations.data.filter((e) => e.test_area_id === a.id).map((e) => e.name).join(', ') || 'none — link one under Equipment / test stations'}`),
+          h('div', { class: 'muted small' }, `Stations: ${stations.data.filter((e) => e.test_area_id === a.id).map((e) => e.name).join(', ') || 'none: link one under Equipment / test stations'}`),
           h('div', { class: 'muted small' }, `Models (default area, used when no station is set): ${aModels.join(', ') || 'none yet'}`),
           aShared.length ? h('div', { class: 'muted small' }, `Counted once when run together on the same pump: ${aShared.join(' + ')}`) : null,
         ),
@@ -439,8 +439,8 @@ async function renderTestAreas(card, reloadAll) {
     const active = checkbox('Active', a ? a.active : true);
     const hasMode = !areas.data.length || 'capacity_mode' in areas.data[0];
     const mode = h('select', {},
-      h('option', { value: 'simultaneous' }, 'Simultaneous — pumps on test at the same moment add up (e.g. Quality Check)'),
-      h('option', { value: 'sequential' }, 'One at a time — a batch is processed pump by pump; a job counts as 1'));
+      h('option', { value: 'simultaneous' }, 'Simultaneous: pumps on test at the same moment add up (e.g. Quality Check)'),
+      h('option', { value: 'sequential' }, 'One at a time: a batch is processed pump by pump; a job counts as 1'));
     mode.value = a?.capacity_mode || 'simultaneous';
     const current = new Set(shared.data.filter((s) => s.test_area_id === a?.id).map((s) => s.task_id));
     const sharedBoxes = tasks.data.filter((t) => t.is_testing).map((t) => ({ id: t.id, ...checkbox(t.name, current.has(t.id)) }));
@@ -449,7 +449,7 @@ async function renderTestAreas(card, reloadAll) {
       title: a ? 'Edit test area' : 'Add test area',
       body: h('div', { class: 'stack' },
         h('div', { class: 'form-grid form-grid-2' }, field('Name', name), field('Max pumps on test at once', max)),
-        hasMode ? field('Capacity mode', mode, '"One at a time": e.g. Mediflex ×8 13:30–15:30 is 8 pumps one after another, so the bench is busy, not 8/1. Only overlapping jobs are flagged.') : null,
+        hasMode ? field('Capacity mode', mode, '"One at a time": e.g. Mediflex ×8 13:30 to 15:30 is 8 pumps one after another, so the bench is busy, not 8/1. Only overlapping jobs are flagged.') : null,
         field('Notes', notes),
         h('fieldset', { class: 'skills-fieldset' }, h('legend', {}, 'Tasks that run together on the same pumps (count once)'),
           h('div', { class: 'check-grid' }, sharedBoxes.map((b) => b.el)),
@@ -534,7 +534,7 @@ async function renderTestAreas(card, reloadAll) {
     h('div', { class: 'card-head' },
       h('h2', {}, 'Test areas & limits'),
       h('button', { class: 'btn btn-primary btn-sm', onclick: () => editArea(null) }, '+ Add test area')),
-    h('p', { class: 'muted small' }, 'Pumps are tested several at a time. A job counts towards a test area when it is booked on a station linked to that area (any task with a pump quantity); without a station, a testing task counts towards the pump model’s default area. The planner adds up overlapping jobs — including overnight and background jobs — and warns when an area or a limit group is exceeded, or when a pump is booked on another area’s station. Each area is separate: its maximum is absolute for that area.'),
+    h('p', { class: 'muted small' }, 'Pumps are tested several at a time. A job counts towards a test area when it is booked on a station linked to that area (any task with a pump quantity); without a station, a testing task counts towards the pump model’s default area. The planner adds up overlapping jobs, including overnight and background jobs, and warns when an area or a limit group is exceeded, or when a pump is booked on another area’s station. Each area is separate: its maximum is absolute for that area.'),
     areas.data.length ? h('div', { class: 'stack' }, areas.data.map(areaBlock)) : h('p', { class: 'empty' }, 'No test areas yet.'),
   );
 }
@@ -571,12 +571,12 @@ function editStages(model, reload) {
   const name = (id) => stageCtx.tasks.find((t) => t.id === id)?.name || '?';
   const draw = () => {
     mount(box, list.length ? list.map((id, i) => h('li', {},
-      h('span', { class: 'stage-name' }, name(id), i === list.length - 1 ? h('span', { class: 'tag tag-accent' }, 'last — counts as complete') : null),
+      h('span', { class: 'stage-name' }, name(id), i === list.length - 1 ? h('span', { class: 'tag tag-accent' }, 'last: counts as complete') : null),
       h('span', { class: 'ref-actions' },
         h('button', { type: 'button', class: 'btn btn-xs btn-ghost', 'aria-label': `Move ${name(id)} up`, disabled: i === 0, onclick: () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; draw(); } }, '↑'),
         h('button', { type: 'button', class: 'btn btn-xs btn-ghost', 'aria-label': `Move ${name(id)} down`, disabled: i === list.length - 1, onclick: () => { [list[i + 1], list[i]] = [list[i], list[i + 1]]; draw(); } }, '↓'),
         h('button', { type: 'button', class: 'btn btn-xs btn-ghost', 'aria-label': `Remove ${name(id)}`, onclick: () => { list = list.filter((x) => x !== id); draw(); } }, '✕'))))
-      : h('li', { class: 'muted small' }, 'No stages — demand uses the "Counts as output" task(s) instead.'));
+      : h('li', { class: 'muted small' }, 'No stages: demand uses the "Counts as output" task(s) instead.'));
     const avail = stageCtx.tasks.filter((t) => t.active && (t.category || 'production') === 'production' && !list.includes(t.id));
     mount(add, h('option', { value: '' }, '+ Add a stage…'), avail.map((t) => h('option', { value: t.id }, t.name)));
   };

@@ -8,10 +8,24 @@ import { isBackground } from './jobs.js';
 import { toISO, fromISO, addDays, fmtDayShort } from './dates.js';
 import { partsOf, totalOf, diffParts, planSeries, moveJob, partsText, busyIntervals, editJob, lockedClashes, fmt } from './series.js';
 import { toast, reportError } from './ui.js';
+import { qtyModeOf, sharesFor } from './quantity.js';
+
+/**
+ * Shares of the quantity for a job's re-flowed `parts` (quantity spread across the parts): the
+ * existing shares when the job keeps as many parts, else shared out by work time again.
+ * undefined before migration 016 (nothing to save).
+ */
+export function reflowShares(ctx, rows, parts) {
+  const head = rows.find((r) => !r.part_of) || rows[0];
+  if (!head || !('part_qty' in head)) return undefined;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const keep = partsOf(rows).map((p) => byId.get(p.id)?.part_qty ?? null);
+  return sharesFor(parts, { total: head.qty_target, mode: qtyModeOf(head, ctx.isBg ? ctx.isBg(head) : isBackground(head, ctx.taskById?.get(head.task_id))), keep });
+}
 
 /** Fields shared by every part of a job (applied to all parts on every save). */
 export const SHARED = ['person_id', 'task_id', 'pump_model_id', 'any_pump', 'pump_mix', 'build_type_id', 'qty_target', 'notes',
-  'background', 'equipment_id', 'pause_for_breaks', 'demand_id', 'todo_id'];
+  'background', 'equipment_id', 'pause_for_breaks', 'demand_id', 'todo_id', 'qty_mode'];
 export const pickShared = (row) => Object.fromEntries(SHARED.filter((k) => k in row).map((k) => [k, row[k]]));
 
 /** Is this row part of a job over several days? (needs the loaded week or part rows) */
@@ -67,7 +81,7 @@ export function quickDayInfo(ctx, personId, exclude = []) {
   };
 }
 
-const NEW_COLUMNS = ['work_minutes', 'part_locked'];
+const NEW_COLUMNS = ['work_minutes', 'part_locked', 'part_qty', 'qty_mode'];
 /**
  * Save a job's parts in one step. rows[0] is part 1; rows with an id are updated,
  * rows without are added; `remove` ids are deleted. → { headId } or { error }.
@@ -161,7 +175,7 @@ export async function moveWholeJob(ctx, a, { toDate, personId, mode = 'continue'
     if (reportError(e, 'Moving')) return { ok: false };
     return { ok: true, before: rows, headId: head.id, parts: null };
   }
-  const { rows: out, remove } = diffParts(rows, parts, values, { total });
+  const { rows: out, remove } = diffParts(rows, parts, values, { total, shares: reflowShares(ctx, rows, parts) });
   const res = await saveParts({ rows: out, remove });
   if (reportError(res.error, 'Moving')) return { ok: false };
   return { ok: true, before: rows, headId: res.headId, parts };
@@ -178,7 +192,7 @@ export async function copyWholeJob(ctx, rows, days, { fill = 'gaps' } = {}) {
   const total = totalOf(rows, dayInfo, pause);
   const parts = planSeries({ date: toDate, start: current[0].start, total, pause, dayInfo, fill });
   if (!parts.length) return { skipped: true };
-  const { rows: out } = diffParts([], parts, values, { total });
+  const { rows: out } = diffParts([], parts, values, { total, shares: reflowShares(ctx, rows, parts) });
   return saveParts({ rows: out });
 }
 
@@ -209,7 +223,7 @@ export async function reflowAround(ctx, personId, dates, { except = null, fill =
     const pause = head.pause_for_breaks !== false;
     const total = totalOf(rows, dayInfo, pause);
     const parts = editJob({ current, date: current[0].date, start: current[0].start, total, pause, dayInfo, fill });
-    const { rows: save, remove } = diffParts(rows, parts, { ...pickShared(head), qty_done: head.qty_done ?? null }, { total });
+    const { rows: save, remove } = diffParts(rows, parts, { ...pickShared(head), qty_done: head.qty_done ?? null }, { total, shares: reflowShares(ctx, rows, parts) });
     const res = await saveParts({ rows: save, remove });
     if (res.error) { reportError(res.error, 'Re-flowing'); continue; }
     out.moved.push({ headId: res.headId, before: rows, parts, name });
@@ -226,6 +240,6 @@ export function reflowNotice(r, onUndo) {
     }]);
   }
   for (const l of r.locked) {
-    toast(`⚠ ${l.name}: the part set by hand on ${dayName(l.part.date)} ${fmt(l.part.start)} to ${fmt(l.part.end)} now overlaps other work — adjust it by hand.`, 'warn');
+    toast(`⚠ ${l.name}: the part set by hand on ${dayName(l.part.date)} ${fmt(l.part.start)} to ${fmt(l.part.end)} now overlaps other work: adjust it by hand.`, 'warn');
   }
 }

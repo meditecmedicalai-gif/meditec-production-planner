@@ -1,5 +1,6 @@
 // Day timeline (planner "Day timeline" view), the busy/free bar under each
 // week-grid cell, and the mini timeline in the job form.
+import { shownQty } from '../quantity.js';
 import { h } from '../ui.js';
 import { timeLabel, hm, ABSENCE_TYPES } from '../jobs.js';
 import { personDay, fmtMin, fmtDur, toMin } from '../daytime.js';
@@ -37,9 +38,9 @@ export function jobText(ctx, a) {
   if (task?.category === 'office') {
     // "Office — Meetings: Weekly ops review"
     const what = (a.notes || '').split('\n')[0].trim();
-    return `Office — ${task.name}${what ? `: ${what.length > 40 ? `${what.slice(0, 38)}…` : what}` : ''}`;
+    return `Office: ${task.name}${what ? `: ${what.length > 40 ? `${what.slice(0, 38)}…` : what}` : ''}`;
   }
-  return [ctx.pump(a), task?.name].filter(Boolean).join(' · ') + (a.qty_target != null ? ` ×${a.qty_target}` : '') + (a.qty_done != null ? ` · ${a.qty_done} done` : '');
+  return [ctx.pump(a), task?.name].filter(Boolean).join(' · ') + (a.qty_target != null ? ` ×${shownQty(a)}` : '') + (a.qty_done != null ? ` · ${a.qty_done} done` : '');
 }
 
 // ------------------------------------------------------------------ week grid: busy / free bar
@@ -58,7 +59,7 @@ export function dayBar(day) {
   const bgInside = day.background.filter((b) => !b.untimed && b.e > day.ws && b.s < day.we);
   const untimed = day.untimed.length;
   const text = `${busyFreeText(day)}${untimed ? ` · ${untimed} no time` : ''}`;
-  return h('div', { class: 'daybar-wrap', title: `${fmtMin(day.ws)}–${fmtMin(day.we)}: ${text}${day.background.length ? ` · ${day.background.length} in the background` : ''}` },
+  return h('div', { class: 'daybar-wrap', title: `${fmtMin(day.ws)} to ${fmtMin(day.we)}: ${text}${day.background.length ? ` · ${day.background.length} in the background` : ''}` },
     h('div', { class: 'daybar', role: 'img', 'aria-label': text },
       day.breaks.map((b) => h('span', { class: 'db-break', style: `left:${pct(b.s)};width:${w(b.s, b.e)}` })),
       day.busy.map(([s, e]) => h('span', { class: 'db-busy', style: `left:${pct(s)};width:${w(s, e)}` })),
@@ -88,13 +89,13 @@ export function dayTimeline({ ctx, rows, iso, isToday, admin, onJob, onFree, war
   const nowLines = [];
 
   // each person's own break / lunch and working window
-  const breakCols = (day) => day.breaks.map((b) => h('div', { class: 'dt-break', style: `left:${pos(b.s)}%;width:${width(b.s, b.e)}%`, title: `${b.label} ${fmtMin(b.s)}–${fmtMin(b.e)}` },
+  const breakCols = (day) => day.breaks.map((b) => h('div', { class: 'dt-break', style: `left:${pos(b.s)}%;width:${width(b.s, b.e)}%`, title: `${b.label} ${fmtMin(b.s)} to ${fmtMin(b.e)}` },
     width(b.s, b.e) > 2.2 ? h('span', { class: 'dt-break-tag' }, b.label) : null));
   const offHours = (day) => (day.nonWorking
     ? [h('div', { class: 'dt-off dt-off-day', style: 'left:0;right:0' })]
     : [
-        day.ws > T0 ? h('div', { class: 'dt-off', style: `left:0;width:${pos(day.ws)}%`, title: `Before ${fmtMin(day.ws)} — outside working hours` }) : null,
-        day.we < T1 ? h('div', { class: 'dt-off', style: `left:${pos(day.we)}%;right:0`, title: `After ${fmtMin(day.we)} — outside working hours` }) : null,
+        day.ws > T0 ? h('div', { class: 'dt-off', style: `left:0;width:${pos(day.ws)}%`, title: `Before ${fmtMin(day.ws)}, outside working hours` }) : null,
+        day.we < T1 ? h('div', { class: 'dt-off', style: `left:${pos(day.we)}%;right:0`, title: `After ${fmtMin(day.we)}, outside working hours` }) : null,
       ]);
   const nowLine = () => {
     if (!isToday) return null;
@@ -119,10 +120,10 @@ export function dayTimeline({ ctx, rows, iso, isToday, admin, onJob, onFree, war
         h('div', { class: 'dt-track dt-occ' },
           a.batches.map((b) => h('div', {
             class: `dt-bench ${a.peak > 1 ? 'dt-bench-over' : ''}`, style: `left:${pos(b.s)}%;width:${Math.max(width(b.s, b.e), 0.8)}%`,
-            title: `${jobText(ctx, b.job)} · ${fmtMin(b.s)}–${fmtMin(b.e)}${b.pumps ? ` · ${b.pumps} pumps` : ''}${b.perPump ? ` · ~${b.perPump} min each` : ''}`,
-          }, h('span', {}, `Bench busy ${fmtMin(b.s)}–${fmtMin(b.e)}`))),
+            title: `${jobText(ctx, b.job)} · ${fmtMin(b.s)} to ${fmtMin(b.e)}${b.pumps ? ` · ${b.pumps} pumps` : ''}${b.perPump ? ` · ~${b.perPump} min each` : ''}`,
+          }, h('span', {}, `Bench busy ${fmtMin(b.s)} to ${fmtMin(b.e)}`))),
           nowLine()),
-        h('div', { class: 'dt-untimed' }, a.untimed.length ? h('span', { class: 'dt-ut-cta' }, `${a.untimed.length} untimed — add times`) : null));
+        h('div', { class: 'dt-untimed' }, a.untimed.length ? h('span', { class: 'dt-ut-cta' }, `${a.untimed.length} untimed, add times`) : null));
     }
     return h('div', { class: 'dt-row dt-cap-row', 'data-area': a.area.id },
       h('div', { class: 'dt-name' }, h('b', {}, `${a.label}`), h('small', { class: `cap-${level(a.peak, a.max)}-txt` }, `peak ${a.peak}/${a.max}${a.peak ? ` at ${a.at}` : ''}`)),
@@ -131,7 +132,7 @@ export function dayTimeline({ ctx, rows, iso, isToday, admin, onJob, onFree, war
         h('span', { class: 'dt-occ-max' }, `limit ${a.max}`),
         nowLine()),
       h('div', { class: 'dt-untimed' }, a.untimed.length
-        ? h('span', { class: 'dt-ut-cta', title: a.untimed.map((j) => jobText(ctx, j)).join('\n') }, `⚠ ${a.untimed.length} untimed — not counted, add times`)
+        ? h('span', { class: 'dt-ut-cta', title: a.untimed.map((j) => jobText(ctx, j)).join('\n') }, `⚠ ${a.untimed.length} untimed, not counted, add times`)
         : h('span', { class: 'muted small' }, freeSlotsText(a.series, a.max, Math.max(T0, sample.ws), Math.min(T1, sample.we)).split(' · ').slice(0, 3).join(' · '))));
   });
 
@@ -147,9 +148,9 @@ export function dayTimeline({ ctx, rows, iso, isToday, admin, onJob, onFree, war
 
     // free gaps
     for (const [s, e] of day.free) {
-      const label = `Free ${fmtMin(s)}–${fmtMin(e)}`;
+      const label = `Free ${fmtMin(s)} to ${fmtMin(e)}`;
       const attrs = {
-        class: 'dt-free', style: `left:${pos(s)}%;width:${width(s, e)}%`, title: admin ? `${label} — click to add a job for ${p.name}` : label,
+        class: 'dt-free', style: `left:${pos(s)}%;width:${width(s, e)}%`, title: admin ? `${label}, click to add a job for ${p.name}` : label,
         'aria-label': `${p.name}: ${label}`,
       };
       const content = [h('span', { class: 'dt-free-l' }, e - s >= 45 ? label : 'Free')];
@@ -165,7 +166,7 @@ export function dayTimeline({ ctx, rows, iso, isToday, admin, onJob, onFree, war
       const warns = warningsOf(a, p);
       const notes = notesOf(a, p);
       const cutL = x.s < T0; const cutR = x.e > T1;
-      const tl = timeLabel(a, iso) || `${fmtMin(x.s)}–${fmtMin(x.e)}`;
+      const tl = timeLabel(a, iso) || `${fmtMin(x.s)} to ${fmtMin(x.e)}`;
       const pausing = a.pause_for_breaks !== false;
       const inner = pausing ? day.breaks.filter((b) => b.s < x.e && x.s < b.e) : [];
       const pausedMin = inner.reduce((t, b) => t + Math.min(x.e, b.e) - Math.max(x.s, b.s), 0);
@@ -180,10 +181,10 @@ export function dayTimeline({ ctx, rows, iso, isToday, admin, onJob, onFree, war
           a.recurring_id ? 'Recurring job' : null, a.notes, ...warns.map((w) => `⚠ ${w}`), ...notes.map((w) => `⏰ ${w}`)].filter(Boolean).join('\n'),
         onclick: () => onJob(a, p),
       },
-        inner.map((b) => h('span', { class: 'dt-job-brk', 'aria-hidden': 'true', title: `${b.label} — job paused`,
+        inner.map((b) => h('span', { class: 'dt-job-brk', 'aria-hidden': 'true', title: `${b.label}, job paused`,
           style: `left:${((Math.max(x.s, b.s) - x.s) / (x.e - x.s)) * 100}%;width:${((Math.min(x.e, b.e) - Math.max(x.s, b.s)) / (x.e - x.s)) * 100}%` })),
         h('span', { class: 'dt-job-l' }, ctx.taskById.get(a.task_id)?.category === 'office' ? '💻 ' : null, warns.length ? h('b', { class: 'chip-warn-icon' }, '!') : null, notes.length ? '⏰ ' : null, part ? `↪ ${part.n}/${part.total} ` : null, a.recurring_id ? '🔁 ' : null, jobText(ctx, a)),
-        h('span', { class: 'dt-job-t' }, cutL ? `‹ ${tl}` : cutR ? `${tl} ›` : `${hm(a.start_time) && x.s >= 0 ? fmtMin(x.s) : '…'}–${x.e <= 1440 ? fmtMin(x.e) : `${fmtMin(x.e)} +1`}`,
+        h('span', { class: 'dt-job-t' }, cutL ? `‹ ${tl}` : cutR ? `${tl} ›` : `${hm(a.start_time) && x.s >= 0 ? fmtMin(x.s) : '…'} to ${x.e <= 1440 ? fmtMin(x.e) : `${fmtMin(x.e)} +1`}`,
           pausedMin ? ` (incl. ${pausedMin} min break)` : ''),
       ));
     }
@@ -213,7 +214,7 @@ export function dayTimeline({ ctx, rows, iso, isToday, admin, onJob, onFree, war
         const type = ctx.typeById.get(a.build_type_id);
         return h('button', {
           type: 'button', class: 'dt-ut-job', style: type ? `--type-color:${type.color}` : false,
-          title: admin ? 'No start time — click to add times' : 'No start time set', onclick: () => onJob(a, p),
+          title: admin ? 'No start time: click to add times' : 'No start time set', onclick: () => onJob(a, p),
         }, h('span', {}, jobText(ctx, a)), admin ? h('span', { class: 'dt-ut-cta' }, '+ Add times') : h('span', { class: 'dt-ut-cta' }, 'Times not set'));
       }));
 
@@ -221,7 +222,7 @@ export function dayTimeline({ ctx, rows, iso, isToday, admin, onJob, onFree, war
     return h('div', { class: `dt-row ${absence ? 'is-absent' : ''} ${day.nonWorking ? 'is-offday' : ''}`, 'data-person': p.id },
       h('div', { class: 'dt-name' }, h('b', {}, p.name,
         onPrintPerson ? h('button', { type: 'button', class: 'pp-btn no-print', title: `Print this person (${p.name})`, 'aria-label': `Print this person: ${p.name}`, onclick: () => onPrintPerson(p) }, '🖨') : null),
-        h('small', { class: 'dt-hours' }, absence ? (ABSENCE_TYPES[absence.absence_type] || 'Absent') : day.nonWorking ? 'Not working' : `${fmtMin(day.ws)}–${fmtMin(day.we)}${hrs?.oneOff ? ' (today only)' : ''}`),
+        h('small', { class: 'dt-hours' }, absence ? (ABSENCE_TYPES[absence.absence_type] || 'Absent') : day.nonWorking ? 'Not working' : `${fmtMin(day.ws)} to ${fmtMin(day.we)}${hrs?.oneOff ? ' (today only)' : ''}`),
         absence || day.nonWorking ? null : h('small', {}, busyFreeText(day))),
       track, untimedCell);
   });
@@ -256,7 +257,7 @@ export function miniDay({ ctx, jobs, iso, hours, absent, proposed, onPick }) {
   // proposed: this job on the day — one { s, e, bg, label? } or a list (the parts of a job over several days)
   const props = (Array.isArray(proposed) ? proposed : proposed ? [proposed] : []);
   const clash = props.some((pr) => !pr.bg && day.attended.some((x) => x.s < pr.e && pr.s < x.e));
-  const freeTxt = day.free.map(([s, e]) => `${fmtMin(s)}–${fmtMin(e)}`).join(', ');
+  const freeTxt = day.free.map(([s, e]) => `${fmtMin(s)} to ${fmtMin(e)}`).join(', ');
   return h('div', { class: 'mini-day' },
     h('div', { class: 'mini-track' },
       day.ws > T0 ? h('span', { class: 'dt-off', style: `left:0;width:${pos(day.ws)}%` }) : null,
@@ -264,12 +265,12 @@ export function miniDay({ ctx, jobs, iso, hours, absent, proposed, onPick }) {
       day.breaks.map((b) => h('span', { class: 'dt-break', style: `left:${pos(b.s)}%;width:${width(b.s, b.e)}%` })),
       day.free.map(([s, e]) => h(onPick ? 'button' : 'span', {
         type: onPick ? 'button' : false, class: 'mini-free', style: `left:${pos(s)}%;width:${width(s, e)}%`,
-        title: `Free ${fmtMin(s)}–${fmtMin(e)}${onPick ? ' — click to use this time' : ''}`,
+        title: `Free ${fmtMin(s)} to ${fmtMin(e)}${onPick ? ', click to use this time' : ''}`,
         onclick: onPick ? () => onPick(s, e) : false,
       })),
       day.attended.map((x) => {
         const type = ctx.typeById.get(x.job.build_type_id);
-        return h('span', { class: 'mini-job', style: `left:${pos(x.s)}%;width:${width(x.s, x.e)}%;${type ? `--type-color:${type.color}` : ''}`, title: `${jobText(ctx, x.job)} ${fmtMin(x.s)}–${fmtMin(x.e)}` });
+        return h('span', { class: 'mini-job', style: `left:${pos(x.s)}%;width:${width(x.s, x.e)}%;${type ? `--type-color:${type.color}` : ''}`, title: `${jobText(ctx, x.job)} ${fmtMin(x.s)} to ${fmtMin(x.e)}` });
       }),
       day.background.filter((x) => !x.untimed).map((x) => h('span', { class: 'mini-bg', style: `left:${pos(x.s)}%;width:${width(x.s, x.e)}%`, title: `⏱ ${jobText(ctx, x.job)}` })),
       props.map((pr) => h('span', { class: `mini-this ${!pr.bg && day.attended.some((x) => x.s < pr.e && pr.s < x.e) ? 'clash' : ''} ${pr.bg ? 'bg' : ''}`,
@@ -281,7 +282,7 @@ export function miniDay({ ctx, jobs, iso, hours, absent, proposed, onPick }) {
     h('p', { class: `mini-cap ${clash ? 'clash' : ''}` },
       absent ? 'Absent this day.'
         : day.nonWorking ? 'Not a working day for this person.'
-        : clash ? '⚠ Overlaps another attended job — see the red block.'
+        : clash ? '⚠ Overlaps another attended job (see the red block).'
           : day.free.length ? `Free: ${freeTxt}${onPick ? ' · click a green gap to use it' : ''}` : 'No free time left in the working day.',
       day.untimed.length ? ` · ${day.untimed.length} other job${day.untimed.length === 1 ? '' : 's'} with no time set` : ''),
   );

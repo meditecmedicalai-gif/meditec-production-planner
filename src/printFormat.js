@@ -4,7 +4,7 @@ import { fromISO, addDays, fmtDayShort } from './dates.js';
 
 /**
  * Short time label, as unbreakable pieces (it may wrap between them, never inside one):
- *   same day            ["09:00–11:00"]
+ *   same day            ["09:00", "to 11:00"]
  *   ends the next day   ["13:30 →", "11:00 +1"]
  *   ends later          ["13:30 →", "Wed 11:00"]
  *   continued from before ["cont. →", "11:00"]  (or "11:00 +1" / "Wed 11:00" when it runs on)
@@ -18,5 +18,6 @@ export function timePieces(pl, iso) {
     : over === 1 ? `${fmtMin(endMin)} +1`
       : `${fmtDayShort(addDays(fromISO(iso), over)).split(' ')[0]} ${fmtMin(endMin)}`;
   if (pl.s < 0) return ['cont. →', end];
-  return over === 0 ? [`${fmtMin(pl.s)}–${end}`] : [`${fmtMin(pl.s)} →`, end];
+  // "09:00" "to 10:00": two short pieces, so the narrow time column wraps between them
+  return over === 0 ? [fmtMin(pl.s), `to ${end}`] : [`${fmtMin(pl.s)} →`, end];
 }

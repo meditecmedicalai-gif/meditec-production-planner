@@ -59,7 +59,7 @@ async function openLog(pg) { await card(pg).getByRole('button', { name: '+ Log c
   const corr = db.demand_progress.find((l) => l.qty === -5);
   ok(corr && corr.kind === 'correction' && corr.note === 'counted twice', 'negative entry saved as a correction ("−5, counted twice")');
   ok(/8 done · 2 still to do/.test(await txt(card(pg))) && await pg.locator('details.dsec .dcard[data-note="n1"]').count() === 0, 'completed 8 → no longer Done (recalculated at once)');
-  ok(/↺/.test(await card(pg).locator('.dc-logs li.log-neg').evaluate((e) => getComputedStyle(e, '::before').content)) && /−5 · Prince — counted twice/.test(await txt(card(pg).locator('.dc-logs'))), 'history shows "−5 · Prince — counted twice" (correction)');
+  ok(/↺/.test(await card(pg).locator('.dc-logs li.log-neg').evaluate((e) => getComputedStyle(e, '::before').content)) && /−5 · Prince: counted twice/.test(await txt(card(pg).locator('.dc-logs'))), 'history shows "−5 · Prince — counted twice" (correction)');
   await toastAction(pg, 'Undo').click(); await settle(pg, 800);
   ok(!db.demand_progress.some((l) => l.qty === -5) && /13 done/.test(await txt(card(pg))), 'Undo on the notice removes the entry: 13 done again');
 
@@ -67,7 +67,7 @@ async function openLog(pg) { await card(pg).getByRole('button', { name: '+ Log c
   await openLog(pg);
   await dlg(pg).getByLabel('Quantity done').fill('-20');
   await dlg(pg).locator('.modal-actions .btn-primary').click(); await settle(pg, 300);
-  ok(/can’t go below 0 — Final assembly has 13 done/.test(await dlg(pg).locator('.form-error').textContent()), 'below 0 refused: "Completed can’t go below 0 — Final assembly has 13 done"');
+  ok(/can’t go below 0: Final assembly has 13 done/.test(await dlg(pg).locator('.form-error').textContent()), 'below 0 refused: "Completed can’t go below 0 — Final assembly has 13 done"');
   // adjust: set the total directly (recorded as the difference)
   await dlg(pg).getByLabel('Set the total (adjust)').check();
   ok(/New total at Final assembly/.test(await dlg(pg).locator('label', { hasText: 'New total' }).textContent()), 'adjust mode: "New total at Final assembly"');

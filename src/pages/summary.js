@@ -73,13 +73,13 @@ export function summaryCard({ monday, data, notes, weekLabel }) {
       const t = data.typeById.get(typeId);
       return t ? h('span', { class: 'type-tag', style: `--type-color:${t.color}` }, t.name) : h('span', { class: 'muted small' }, 'Not specified');
     };
-    const num = (v) => h('td', { class: 'num' }, v ? String(v) : '–');
+    const num = (v) => h('td', { class: 'num' }, v ? String(v) : ' to ');
     const todo = (l) => {
-      if (!l.demand) return h('td', { class: 'num muted' }, '–');
+      if (!l.demand) return h('td', { class: 'num muted' }, ' to ');
       return h('td', { class: `num ${l.toDo > 0 ? '' : 'gap-ok'}` }, l.toDo > 0 ? String(l.toDo) : '✓ 0');
     };
     const gap = (l) => {
-      if (!l.demand) return h('td', { class: 'num muted' }, '–');
+      if (!l.demand) return h('td', { class: 'num muted' }, ' to ');
       return h('td', { class: `num gap ${l.toPlan > 0 ? 'gap-short' : 'gap-ok'}` }, l.toPlan > 0 ? String(l.toPlan) : '✓ 0');
     };
 
@@ -107,7 +107,7 @@ export function summaryCard({ monday, data, notes, weekLabel }) {
     const plannedLabel = prefs.allTasks ? 'Planned (all pump tasks)' : `Planned (${outputTasks.join(', ') || 'no output task set'})`;
     mount(card,
       h('div', { class: 'card-head' },
-        h('h2', {}, 'Weekly summary', weekLabel ? h('span', { class: 'print-only-inline' }, ` — ${weekLabel}`) : null),
+        h('h2', {}, 'Weekly summary', weekLabel ? h('span', { class: 'print-only-inline' }, `: ${weekLabel}`) : null),
         h('div', { class: 'summary-controls no-print' }, typeSel, allToggle),
       ),
       h('p', { class: 'muted small' },

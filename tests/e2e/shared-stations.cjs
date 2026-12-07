@@ -82,11 +82,11 @@ const chipTitle = async (pg, id) => {
   for (const id of ['qc1', 'qc2']) {
     const c = await chipTitle(pg, id);
     const warnLines = c.tt.split('\n').filter((l) => l.startsWith('⚠'));
-    ok(!ALSO.test(c.tt) && warnLines.length > 0 && warnLines.every((l) => /^⚠ Test capacity — /.test(l)), `Quality Check ${id}: no "also booked" — its only ⚠ are capacity limits (9/7 at 10:30, QPro 9/7)`);
+    ok(!ALSO.test(c.tt) && warnLines.length > 0 && warnLines.every((l) => /^⚠ Test capacity · /.test(l)), `Quality Check ${id}: no "also booked" — its only ⚠ are capacity limits (9/7 at 10:30, QPro 9/7)`);
   }
   const qc3 = await chipTitle(pg, 'qc3');
-  ok(!ALSO.test(qc3.tt) && /Test capacity — Quality Check: 9\/7 pumps at 10:30/.test(qc3.tt) && qc3.warn, 'Quality Check over its limit: ⚠ for capacity (9/7) only, not double-booking');
-  ok(/Equipment: Quality Check \(shared — up to 7 pumps\)/.test(qc3.tt), 'tooltip: "Equipment: Quality Check (shared — up to 7 pumps)"');
+  ok(!ALSO.test(qc3.tt) && /Test capacity · Quality Check: 9\/7 pumps at 10:30/.test(qc3.tt) && qc3.warn, 'Quality Check over its limit: ⚠ for capacity (9/7) only, not double-booking');
+  ok(/Equipment: Quality Check \(shared: up to 7 pumps\)/.test(qc3.tt), 'tooltip: "Equipment: Quality Check (shared — up to 7 pumps)"');
   for (const id of ['b1', 'b2']) {
     const c = await chipTitle(pg, id);
     ok(/Medicare \/ Mediflex test bench is also booked for/.test(c.tt) && c.warn && /\(one at a time\)/.test(c.tt), `bench ${id} (one at a time): overlap still warns`);

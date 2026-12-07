@@ -2,7 +2,7 @@
 // "this one / this and future / all" choices for recurring jobs.
 import { h, mount, toast, reportError, openModal, confirmDialog, field, checkbox } from '../ui.js';
 import { supabase } from '../supabase.js';
-import { endDateOf, timeLabel, overlaps, hm, pumpModelsOf, ABSENCE_TYPES } from '../jobs.js';
+import { endDateOf, timeLabel, overlaps, hm, pumpModelsOf, clashes, isBackground, ABSENCE_TYPES } from '../jobs.js';
 import { capacityForDay, isTestingJob, stationMismatch } from '../capacity.js';
 import { PATTERNS, describe as describeRepeat, isoDow, JOB_FIELDS, pick } from '../recurring.js';
 import { toISO, fromISO, addDays, today, fmtDayShort, fmtDayLong } from '../dates.js';
@@ -10,7 +10,8 @@ import { placeOn, fmtMin, toMin, workDay, nextFree, fmtDur } from '../daytime.js
 import { hoursText, makeHours } from '../hours.js';
 import { addWork, breakMinutes, workBetween, planWork, dayInfoFrom, parseDuration } from '../timing.js';
 import { planSeries, editJob, adjustPart, removePart, diffParts, partsOf, totalOf, sumWork, lockedClashes, fmt as fmtHM } from '../series.js';
-import { isSeriesRow, loadJobRows, dayInfoFor, quickDayInfo, saveParts, restoreJob, splitText, pickShared, reflowAround, reflowNotice, FILL_TEXT } from '../jobSeries.js';
+import { QTY_MODES, qtyModeOf, spreadQty, editShare, sharesFor, endsOnWork, nextFreeStart, groupWarnings, maxFitting, capShares, counted } from '../quantity.js';
+import { isSeriesRow, loadJobRows, dayInfoFor, quickDayInfo, saveParts, restoreJob, splitText, pickShared, reflowAround, reflowNotice, reflowShares, FILL_TEXT } from '../jobSeries.js';
 import { belowZero } from '../demandModel.js';
 import { coverableNotes } from '../demandModel.js';
 import { noteText } from './demand.js';
@@ -55,7 +56,7 @@ function pumpFields(ctx, src, taskSel, { mix: allowMix = true } = {}) {
     return h('label', { class: `mix-item${id ? '' : ' mix-unknown'}` }, h('span', {}, label), inp);
   };
   const mixBox = h('fieldset', { class: 'skills-fieldset mix-box', hidden: true },
-    h('legend', {}, 'Pumps on this job — quantity per model'),
+    h('legend', {}, 'Pumps on this job: quantity per model'),
     h('div', { class: 'mix-grid' },
       ctx.models.filter((m) => m.active || qtyOf(m.id) !== '').map((m) => mixInput(m.id, m.short_code || m.name)),
       mixInput(null, 'Any / unknown')),
@@ -64,7 +65,7 @@ function pumpFields(ctx, src, taskSel, { mix: allowMix = true } = {}) {
   const sum = () => {
     const list = entries();
     const t = list.reduce((a, x) => a + x.qty, 0);
-    totalLine.textContent = t ? `Total ${t} pump${t === 1 ? '' : 's'} — the job’s quantity` : 'Enter how many of each (leave “Any / unknown” for pumps not identified yet).';
+    totalLine.textContent = t ? `Total ${t} pump${t === 1 ? '' : 's'} (the job’s quantity)` : 'Enter how many of each (leave “Any / unknown” for pumps not identified yet).';
     return t;
   };
   let init = false;
@@ -73,7 +74,7 @@ function pumpFields(ctx, src, taskSel, { mix: allowMix = true } = {}) {
     const cur = init ? modelSel.value : (src?.any_pump ? ANY : src?.pump_model_id || '');
     init = true;
     const allowAny = task?.allows_any_pump || cur === ANY;
-    mount(modelSel, options(ctx.models, null, { blank: '— none —' }),
+    mount(modelSel, options(ctx.models, null, { blank: '(none)' }),
       allowAny ? h('option', { value: ANY }, allowMix ? 'Several pumps (mixed)' : 'Any / unknown pump') : null);
     modelSel.value = [...modelSel.options].some((o) => o.value === cur) ? cur : '';
     mixBox.hidden = !allowMix || modelSel.value !== ANY;
@@ -213,13 +214,22 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
   const seriesParts = series && series.length > 1 ? partsOf(series) : null;
   const seriesTotal = seriesParts ? totalOf(series, quickDays(assignment.person_id), assignment.pause_for_breaks !== false) : null;
   const overflowMode = ctx.overflowMode || 'continue';
+  // an attended job saved with an end date before 016 runs as ONE block over several days: it stays so
+  // until "Convert to parts" (new ones become parts that fit around other work straight away)
+  const legacyEndsOn = Boolean(!isNew && !series && assignment?.end_date && assignment.end_date > assignment.work_date && assignment.start_time
+    && !isBackground(assignment, ctx.taskById.get(assignment.task_id)));
+  let converting = false;
+  // "Quantity is": spread across the parts / all at once; shares set by hand ({ index: pumps })
+  const storedShares = seriesParts ? (() => { const byId = new Map(series.map((r) => [r.id, r])); return seriesParts.map((x) => byId.get(x.id)?.part_qty ?? null); })() : null;
+  let shareFixed = {};
+  let maxPart = null;   // "Split into more parts": no part longer than this (minutes)
   const activePeople = [...personById.values()].filter((p) => p.active || p.id === person?.id);
 
   const personSel = h('select', {}, options(activePeople, person?.id),
-    isNew ? h('option', { value: '' }, '— Not assigned yet (recurring only) —') : null);
-  const taskSel = h('select', {}, options(ctx.tasks, src?.task_id, { blank: src?.task_id ? null : '— choose a task —' }));
+    isNew ? h('option', { value: '' }, '(Not assigned yet: recurring only)') : null);
+  const taskSel = h('select', {}, options(ctx.tasks, src?.task_id, { blank: src?.task_id ? null : '(choose a task)' }));
   const pumps = pumpFields(ctx, src, taskSel);
-  const typeSel = h('select', {}, options(ctx.types, src?.build_type_id ?? ctx.defaultType?.id, { blank: '— none —' }));
+  const typeSel = h('select', {}, options(ctx.types, src?.build_type_id ?? ctx.defaultType?.id, { blank: '(none)' }));
   const qty = h('input', { type: 'number', min: 0, step: 1, inputmode: 'numeric', value: src?.qty_target ?? '' });
   const notes = h('textarea', { rows: 2, maxlength: 500 }, src?.notes ?? '');
   const startTime = h('input', { type: 'time', step: 300, value: hm(src?.start_time) ?? '' });
@@ -259,7 +269,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
       h('option', { value: 'false' }, 'Attended'));
     bgSel.value = cur;
   };
-  const equipSel = h('select', {}, options(ctx.equipment, src?.equipment_id, { blank: '— none —' }));
+  const equipSel = h('select', {}, options(ctx.equipment, src?.equipment_id, { blank: '(none)' }));
   // "Covers demand": open notes for this pump model (or Any / mixed); a note can be covered by several jobs
   const demandSel = ctx.demand && !ctx.demand.error ? h('select', {}) : null;
   const demandField = demandSel ? field('Covers demand', demandSel, 'Optional. Its quantity counts towards the note’s “planned”.') : null;
@@ -276,7 +286,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
       return [noteText(n, ctx.demand), n.needed_by ? `by ${fmtDayShort(fromISO(n.needed_by))}` : 'no date',
         `${s.planned}${s.needed != null ? `/${s.needed}` : ''} planned`, ctx.demand.nameOf(n.created_by)].join(' · ');
     };
-    mount(demandSel, h('option', { value: '' }, list.length || current ? '— none —' : '— no open demand for this pump —'),
+    mount(demandSel, h('option', { value: '' }, list.length || current ? '(none)' : '(no open demand for this pump)'),
       [...(current ? [current] : []), ...list].map((x) => h('option', { value: x.note.id }, label(x))));
     demandSel.value = [...demandSel.options].some((o) => o.value === cur) ? cur : '';
     demandField.hidden = !list.length && !current;
@@ -295,18 +305,25 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
   const typeField = field('Build type', typeSel);
   // Office / non-production jobs: no pump, type, quantity or station; notes up top
   const isOffice = () => ctx.taskById.get(taskSel.value)?.category === 'office';
-  const qtyField = field('Quantity target', qty, 'Units to complete — for testing tasks, the number of pumps on test.');
+  const qtyField = field('Quantity target', qty, 'Units to complete: for testing tasks, the number of pumps on test.');
   const doneInp = h('input', { type: 'number', min: 0, step: 1, inputmode: 'numeric', value: assignment?.qty_done ?? '', 'aria-label': 'Units done' });
   const showDone = !isNew && 'qty_done' in (assignment || {});
   const doneClear = h('button', { type: 'button', class: 'btn btn-xs btn-ghost', title: 'Clear units done', onclick: () => { doneInp.value = ''; doneInp.focus(); } }, 'Clear');
-  const doneField = showDone ? field('Units done', doneInp, 'So far, e.g. 4 of 5 — counts once per job, towards the demand note it covers. Lower it or clear it to correct.') : null;
+  const doneField = showDone ? field('Units done', doneInp, 'So far (e.g. 4 of 5). Counts once per job, towards the demand note it covers. Lower it or clear it to correct.') : null;
   if (doneField) { const row = h('div', { class: 'inline-row' }); doneInp.replaceWith(row); row.append(doneInp, doneClear); }
   const qtyRow = h('div', { class: 'form-grid form-grid-2' }, qtyField, doneField);
+  const qtyModeSel = h('select', { 'aria-label': 'Quantity is' }, Object.entries(QTY_MODES).map(([k, v]) => h('option', { value: k }, v)));
+  let qtyModeTouched = Boolean(src?.qty_mode);
+  qtyModeSel.addEventListener('change', () => { qtyModeTouched = true; shareFixed = {}; refresh(); });
+  const qtyModeField = field('Quantity is', qtyModeSel, 'Spread: each part counts its share of the pumps (by its work time). All at once: the same pumps the whole time, every part counts them all.');
+  qtyModeField.classList.add('qty-mode-field');
+  qtyModeField.hidden = true;
+  const qtyMode = () => qtyModeSel.value || 'spread';
   const syncMixQty = () => {
     const t = pumps.mixTotal();
     qty.readOnly = t != null;
     if (t != null) qty.value = String(t);
-    qtyField.querySelector('.hint').textContent = t != null ? 'The total of the pumps listed above.' : 'Units to complete — for testing tasks, the number of pumps on test.';
+    qtyField.querySelector('.hint').textContent = t != null ? 'The total of the pumps listed above.' : 'Units to complete: for testing tasks, the number of pumps on test.';
   };
   pumps.onMix(() => { syncMixQty(); refresh(); });
   const equipField = field('Equipment / test station', equipSel);
@@ -314,7 +331,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
   const notesTop = h('div', { class: 'notes-top' });
   const notesBottom = h('div', {});
   const todoItems = ctx.todos?.ready ? ctx.todos.items : [];
-  const todoSel = todoItems.length || src?.todo_id ? h('select', {}, h('option', { value: '' }, '— none —'),
+  const todoSel = todoItems.length || src?.todo_id ? h('select', {}, h('option', { value: '' }, '(none)'),
     todoItems.filter((x) => x.todo.status !== 'done' || x.todo.id === src?.todo_id).map((x) => h('option', { value: x.todo.id, selected: x.todo.id === src?.todo_id },
       [x.todo.title, x.todo.due_date ? `due ${fmtDayShort(fromISO(x.todo.due_date))}` : null, ctx.todos.nameOf(x.todo.owner_id)].filter(Boolean).join(' · ')))) : null;
   const todoField = todoSel ? field('For to-do', todoSel, 'Optional. The time block shows on the to-do’s card.') : null;
@@ -364,13 +381,14 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
   const proposed = () => selectedDates().filter(Boolean).map((d, i) => {
     const t = timesFor(d);
     const plan = !splitPlan && i === 0 ? planFor(d) : null;
-    const part = splitPlan && i === 0 ? splitPlan[0] : plan?.split ? plan.parts[0] : null;
+    const asParts = (plan?.split || plan?.endsOn) && !plan.legacy;
+    const part = splitPlan && i === 0 ? splitPlan[0] : asParts ? plan.parts[0] : null;
     return {
       id: assignment?.id || `proposed-${i}`, person_id: personSel.value, task_id: taskSel.value, work_date: d,
       ...pumps.values(), qty_target: qty.value === '' ? null : Number(qty.value),
       start_time: startTime.value || null,
       end_time: part ? fmtMin(part.end) : t.multi ? endTime.value || null : t.e != null && (durMode === 'work' || t.auto) ? endText(t.e) : endTime.value || null,
-      end_date: multiDay.input.checked
+      end_date: multiDay.input.checked && !(asParts || (plan?.endsOn && !plan.legacy))
         ? (endDate.value || (isNew && spanDays ? toISO(addDays(fromISO(d), spanDays)) : null))
         : null,
       equipment_id: equipSel.value || null, background: bgSel.value === '' ? null : bgSel.value === 'true',
@@ -392,18 +410,36 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
     changed();
   }
   /** Any change to the timing invalidates an earlier choice (split / overtime). */
-  function changed() { splitPlan = null; overtimeOK = overtimeDefault; refresh(); }
+  function changed() { splitPlan = null; overtimeOK = overtimeDefault; maxPart = null; shareFixed = {}; refresh(); }
 
   /** How the job will be laid out on day d: one part, or parts over working days. */
   const planFor = (d) => {
     const t = timesFor(d);
-    if (!d || t.s == null || t.e == null || t.bg || t.multi || !personSel.value) return null;
+    if (!d || t.s == null || t.bg || !personSel.value) return null;
+    if (t.multi) {
+      // attended job with an end date: its work time within the person's hours, as parts in their free time
+      if (!endDate.value || endDate.value <= d) return null;
+      const di = quickDays(personSel.value);
+      const total = endsOnWork({ date: d, start: t.s, endDate: endDate.value, endTime: endTime.value ? toMin(endTime.value) : null, pause: t.pause, dayInfo: di });
+      if (!total) return null;
+      const parts = planSeries({ date: d, start: t.s, total, pause: t.pause, dayInfo: di, fill, maxPart });
+      return { total, parts, split: parts.length > 1, late: false, endsOn: true, legacy: legacyEndsOn && !converting };
+    }
+    if (t.e == null) return null;
     const total = t.work ?? workBetween(t.s, t.e, t.day?.breaks || [], t.pause);
     const late = Boolean(t.day && t.e > t.day.we) || !t.day;
-    const split = !overtimeOK && (Boolean(splitPlan) || (late && overflowMode === 'continue') || Boolean(seriesParts));
+    const split = !overtimeOK && (Boolean(splitPlan) || (late && overflowMode === 'continue') || Boolean(seriesParts) || maxPart != null);
     if (!split) return { total, parts: [{ date: d, start: t.s, end: t.e }], split: false, late };
-    const parts = splitPlan || editJob({ current: seriesParts || [], date: d, start: t.s, total, pause: t.pause, dayInfo: quickDays(personSel.value), fill });
+    const parts = splitPlan || editJob({ current: seriesParts || [], date: d, start: t.s, total, pause: t.pause, dayInfo: quickDays(personSel.value), fill, maxPart });
     return { total, parts, split: parts.length > 1, late };
+  };
+  /** Each part's share of the quantity (spread), or null (one part, all at once, no quantity). */
+  const sharesOf = (plan) => {
+    const total = qty.value === '' ? null : Number(qty.value);
+    if (!plan?.split || qtyMode() !== 'spread' || total == null || isBgNow()) return null;
+    const weights = plan.parts.map((x) => x.work ?? x.end - x.start);
+    if (Object.keys(shareFixed).length) return spreadQty(total, weights, shareFixed);
+    return sharesFor(plan.parts, { total, mode: 'spread', keep: storedShares });
   };
 
   /** "Continue next working day": spread the rest of the work over their next working days. */
@@ -428,6 +464,57 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
     refresh();
   }
 
+  /** The parts as a list, each with its share of the quantity ("Part 2 · ×6", editable) when it is spread. */
+  function partsList(plan) {
+    const shares = sharesOf(plan);
+    const total = qty.value === '' ? null : Number(qty.value);
+    return h('ol', { class: 'ts-parts', 'aria-label': 'Parts of this job' }, plan.parts.map((x, i) => h('li', {},
+      h('span', {}, `Part ${i + 1} · ${fmtDayShort(fromISO(x.date))} ${fmtMin(x.start)} to ${fmtMin(x.end)}${x.locked ? ' 🔒' : ''}`),
+      shares ? h('span', { class: 'part-share' }, '· ×',
+        h('input', {
+          type: 'number', min: 0, max: total, step: 1, inputmode: 'numeric', class: `share-inp${shareFixed[i] != null ? ' is-set' : ''}`, value: shares[i],
+          'aria-label': `Part ${i + 1} share of the quantity`, title: 'Pumps in this part (the other parts adjust to keep the total)',
+          onchange: (e) => {
+            const r = editShare({ total, weights: plan.parts.map((p) => p.work ?? p.end - p.start), fixed: shareFixed, index: i, value: e.target.value });
+            shareFixed = r.fixed; refresh();
+          },
+        })) : null)),
+    shares && Object.keys(shareFixed).length ? h('li', { class: 'share-reset' }, h('button', { type: 'button', class: 'btn btn-xs btn-ghost', onclick: () => { shareFixed = {}; refresh(); } }, 'Share by work time again')) : null);
+  }
+
+  /** "Convert to parts": an attended job kept as one block over several days becomes parts in free time. */
+  async function convertToParts() {
+    converting = true;
+    if (!(await save())) { converting = false; refresh(); return; }
+    formModal?.close();
+  }
+
+  /** "Start at next free time": part 1 moves to the person's next free slot; the rest re-flows. */
+  function startAtNextFree() {
+    const d = selectedDates()[0]; const pid = personSel.value; const t = timesFor(d);
+    if (!d || !pid || t.s == null) return;
+    const plan = planFor(d);
+    const flows = Boolean(plan?.split || plan?.endsOn || seriesParts || overflowMode === 'continue');
+    const work = plan?.total ?? t.work ?? 0;
+    const di = quickDays(pid);
+    // a job that re-flows only needs a free moment to start (the rest fits around other work);
+    // a one-day job needs a free stretch long enough for all of it
+    const r = nextFreeStart({ date: d, start: t.s, work, pause: t.pause, dayInfo: di, whole: !flows });
+    if (!r) { toast(`No free time found for ${personById.get(pid)?.name.split(' ')[0] || 'them'} in the next weeks.`, 'error'); return; }
+    if (r.date !== d) {
+      if (dateInput) dateInput.value = r.date;
+      else if (dayBoxes.some((b) => b.iso === r.date)) dayBoxes.forEach((b) => { b.input.checked = b.iso === r.date; });
+      else { toast(`The next free time is ${fmtDayShort(fromISO(r.date))} ${fmtMin(r.start)}, outside this week: open that week to plan it there.`, 'error'); return; }
+    }
+    if (t.multi && plan?.endsOn && !plan.legacy) {
+      // keep the work time: the job becomes "work time" from the new start and continues where needed
+      multiDay.input.checked = false; endDate.value = '';
+      durMode = 'end'; setMode('work'); workDur.value = fmtDur(plan.total).replace(/ /g, ' ');
+    } else if (durMode === 'end' && t.work != null) setMode('work');
+    startTime.value = fmtMin(r.start); startTouched = true;
+    changed();
+  }
+
   /** One-line summary + choices when the job doesn't fit the person's hours. */
   function renderSummary(first, p) {
     if (!first || !p) { mount(summaryBox); return; }
@@ -435,21 +522,44 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
     const who = p.name.split(' ')[0];
     const dayName = fmtDayShort(fromISO(d)).split(' ')[0];
     if (t.s == null) {
-      mount(summaryBox, h('p', { class: 'ts-line muted' }, `${who} · ${dayName} · no times — counts as all day (add a start time to place it)`));
+      mount(summaryBox, h('p', { class: 'ts-line muted' }, `${who} · ${dayName} · no times, counts as all day (add a start time to place it)`));
       return;
     }
     if (t.multi) {
-      const last = first.end_date;
-      mount(summaryBox, h('p', { class: 'ts-line ts-multi' }, `⇢ Multi-day: ${who} · ${dayName} ${fmtMin(t.s)} → ${last ? fmtDayShort(fromISO(last)) : '…'}${endTime.value ? ` ${endTime.value}` : ''}`,
-        t.bg ? ' · runs continuously in the background' : ' · counts only their working hours each day (not overnight)'));
+      const last = endDate.value;
+      const until = `${dayName} ${fmtMin(t.s)} to ${last ? fmtDayShort(fromISO(last)) : '…'}${endTime.value ? ` ${endTime.value}` : ''}`;
+      if (t.bg) {
+        mount(summaryBox, h('p', { class: 'ts-line ts-multi' }, `⇢ Several days: ${who} · ${until} · runs continuously in the background (doesn’t keep ${who} busy)`));
+        return;
+      }
+      const plan = planFor(d);
+      if (!plan) {
+        mount(summaryBox, h('p', { class: 'ts-line ts-multi' }, `⇢ Several days: ${who} · ${until}${last ? ` · no working time for ${who} in these days` : ' · choose the last day (Ends on)'}`));
+        return;
+      }
+      const nDays = new Set(plan.parts.map((x) => x.date)).size;
+      const lastPart = plan.parts.at(-1);
+      const later = lastPart && last && lastPart.date > last;
+      const lines = [];
+      const actions = [];
+      if (plan.legacy) {
+        lines.push(h('p', { class: 'ts-line ts-warn' }, `⚠ Runs as one block, ${until}, on top of ${who}’s other work. Kept as it is until you convert it.`),
+          h('p', { class: 'ts-line ts-ok' }, `As parts: work time ${fmtDur(plan.total)} within ${who}’s hours, ${plan.parts.length} part${plan.parts.length === 1 ? '' : 's'} over ${nDays} working day${nDays === 1 ? '' : 's'} (${FILL_TEXT[fill]})`));
+        actions.push(h('button', { type: 'button', class: 'btn btn-xs btn-primary convert-parts', onclick: convertToParts }, 'Convert to parts'));
+      } else {
+        lines.push(h('p', { class: 'ts-line ts-ok' }, `${who} · ${until} = work time ${fmtDur(plan.total)} within ${who}’s hours: ${plan.parts.length} part${plan.parts.length === 1 ? '' : 's'} over ${nDays} working day${nDays === 1 ? '' : 's'}, fitted around other work ✓`));
+      }
+      lines.push(partsList(plan));
+      if (later) lines.push(h('p', { class: 'ts-line ts-note' }, `Finishes ${fmtDayShort(fromISO(lastPart.date))} ${fmtMin(lastPart.end)}, after the end date, because ${who} has other work on these days.`));
+      mount(summaryBox, lines, actions.length ? h('div', { class: 'ts-actions' }, actions) : null);
       return;
     }
     if (t.bg) {
-      mount(summaryBox, h('p', { class: 'ts-line' }, `⏱ Background · ${dayName} ${fmtMin(t.s)}${t.e != null ? `–${endText(t.e)}${t.e >= 24 * 60 ? ' next day' : ''}` : ' onwards'} · runs through breaks and doesn’t keep ${who} busy`));
+      mount(summaryBox, h('p', { class: 'ts-line' }, `⏱ Background · ${dayName} ${fmtMin(t.s)}${t.e != null ? ` to ${endText(t.e)}${t.e >= 24 * 60 ? ' next day' : ''}` : ' onwards'} · runs through breaks and doesn’t keep ${who} busy`));
       return;
     }
     const hrs = t.hrs; const day = t.day;
-    const span = `${fmtMin(t.s)}–${t.e != null ? endText(t.e) : '…'}`;
+    const span = `${fmtMin(t.s)} to ${t.e != null ? endText(t.e) : '…'}`;
     const brk = t.paused ? ` (incl. ${t.paused} min break)` : '';
     const lines = [];
     const actions = [];
@@ -461,15 +571,15 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
       const plan = planFor(d);
       if (plan?.split && !splitPlan) {
         const nDays = new Set(plan.parts.map((x) => x.date)).size;
-        lines.push(h('p', { class: 'ts-line ts-ok' }, `${who} · ${seriesParts ? 'one job:' : late ? 'runs past finish — continues:' : ''} ${plan.parts.length} parts over ${nDays} working day${nDays === 1 ? '' : 's'} ✓`),
-          h('ul', { class: 'ts-parts' }, plan.parts.map((x) => h('li', {}, `${fmtDayShort(fromISO(x.date))} ${fmtMin(x.start)}–${fmtMin(x.end)}${x.locked ? ' 🔒' : ''}`))));
+        lines.push(h('p', { class: 'ts-line ts-ok' }, `${who} · ${seriesParts ? 'one job:' : late ? 'runs past finish, continues:' : maxPart ? 'split into more parts:' : ''} ${plan.parts.length} parts over ${nDays} working day${nDays === 1 ? '' : 's'} ✓`),
+          partsList(plan));
         actions.push(h('button', { type: 'button', class: 'btn btn-xs', onclick: () => { overtimeOK = true; refresh(); } }, 'Keep on one day (overtime)'));
       } else if (seriesParts && plan && !plan.split) {
-        lines.push(h('p', { class: 'ts-line ts-ok' }, `${who} · ${dayName} ${span}${brk} · ${late ? 'kept on one day (overtime)' : 'fits in one day'} — the other part${seriesParts.length > 2 ? 's' : ''} will be removed`));
+        lines.push(h('p', { class: 'ts-line ts-ok' }, `${who} · ${dayName} ${span}${brk} · ${late ? 'kept on one day (overtime)' : 'fits in one day'}, the other part${seriesParts.length > 2 ? 's' : ''} will be removed`));
         if (overtimeOK && late) actions.push(h('button', { type: 'button', class: 'btn btn-xs btn-ghost', onclick: () => { overtimeOK = false; refresh(); } }, 'Continue next working day instead'));
       } else if (splitPlan) {
         lines.push(h('p', { class: 'ts-line ts-ok' }, `${who} · continued over ${splitPlan.length} working days ✓`),
-          h('ul', { class: 'ts-parts' }, splitPlan.map((x) => h('li', {}, `${fmtDayShort(fromISO(x.date))} ${fmtMin(x.start)}–${fmtMin(x.end)}${x.paused ? ` (incl. ${x.paused} min break)` : ''}`))));
+          h('ul', { class: 'ts-parts' }, splitPlan.map((x) => h('li', {}, `${fmtDayShort(fromISO(x.date))} ${fmtMin(x.start)} to ${fmtMin(x.end)}${x.paused ? ` (incl. ${x.paused} min break)` : ''}`))));
         actions.push(h('button', { type: 'button', class: 'btn btn-xs', onclick: () => { splitPlan = null; endTime.value = t.e != null ? endText(timesFor(d).e) : endTime.value; refresh(); } }, 'Undo'));
       } else if (late && !overtimeOK) {
         lines.push(h('p', { class: 'ts-line ts-warn' }, `⚠ ${who} · ${dayName} ${span}${brk} · runs ${fmtDur(t.e - day.we)} past ${who}’s finish (${fmtMin(day.we)})`));
@@ -506,7 +616,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
     mount(partsBox,
       h('div', { class: 'parts-total' }, `One job over ${seriesParts.length} days · total work time ${fmtDur(seriesTotal)}`),
       h('ol', { class: 'parts-list', 'aria-label': 'Parts of this job' }, seriesParts.map((x, i) => h('li', { class: x.id === openedId ? 'is-open' : '' },
-        `Part ${i + 1} · ${day(x)} ${fmtMin(x.start)}–${fmtMin(x.end)}`, x.locked ? h('span', { class: 'lock', title: 'Times set by hand — kept when the job re-flows' }, '🔒 set by hand') : null,
+        `Part ${i + 1} · ${day(x)} ${fmtMin(x.start)} to ${fmtMin(x.end)}`, x.locked ? h('span', { class: 'lock', title: 'Times set by hand: kept when the job re-flows' }, '🔒 set by hand') : null,
         x.id === openedId ? h('span', { class: 'muted small' }, '(opened)') : null,
         h('button', { type: 'button', class: 'btn btn-xs btn-ghost', onclick: () => adjustThisPart(i) }, 'Adjust this part only')))),
       h('p', { class: 'muted small' }, 'Changes here apply to the whole job: it re-flows from part 1 with the person’s hours (work time = the total). Moving the start date moves every part.'));
@@ -542,13 +652,13 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
           const cur = partsOf(before);
           // the exact part (a day may hold two parts of the job)
           const i = cur.findIndex((c) => (x.id ? c.id === x.id : c.date === x.date && c.start === x.start));
-          if (i < 0) { err.textContent = 'This part has changed — close and open the job again.'; return false; }
+          if (i < 0) { err.textContent = 'This part has changed: close and open the job again.'; return false; }
           const res = adjustPart({ current: cur, index: i, start: toMin(st.value), end: toMin(en.value), mode: lock.checked ? 'lock' : 'reflow', fill, total: totalOf(before, dayInfo, pause), pause, dayInfo });
-          const { rows, remove } = diffParts(before, res.parts, { ...pickShared(head), qty_done: head.qty_done ?? null }, { total: res.total });
+          const { rows, remove } = diffParts(before, res.parts, { ...pickShared(head), qty_done: head.qty_done ?? null }, { total: res.total, shares: reflowShares(ctx, before, res.parts) });
           const out = await saveParts({ rows, remove });
           if (reportError(out.error, 'Saving')) return false;
           formModal?.close();
-          toast(`Part ${index + 1} adjusted${res.parts.length !== cur.length ? ` — the job now has ${res.parts.length} part${res.parts.length === 1 ? '' : 's'}` : ''}.`, 'success',
+          toast(`Part ${index + 1} adjusted${res.parts.length !== cur.length ? `, the job now has ${res.parts.length} part${res.parts.length === 1 ? '' : 's'}` : ''}.`, 'success',
             [{ label: 'Undo', onClick: async () => { if (await restoreJob(before, out.headId)) onSaved(); } }]);
           for (const c of lockedClashes(res.parts, dayInfo)) toast(`⚠ The part set by hand on ${fmtDayShort(fromISO(c.date))} ${fmtHM(c.start)} to ${fmtHM(c.end)} overlaps other work.`, 'warn');
           onSaved();
@@ -558,23 +668,70 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
     });
   }
 
-  const capacityWarnings = () => {
+  /** The job as it would be saved, one row per part (with its share of the quantity), for the capacity check. */
+  const partRows = () => {
     const jobs = proposed();
-    if (!jobs.length || !isTestingJob(jobs[0], ctx.capacity)) return [];
-    if (!jobs[0].start_time) return [];
-    const others = ctx.assignments.filter((x) => x.id !== assignment?.id);
-    const msgs = [];
+    if (!jobs.length) return [];
+    const plan = !splitPlan ? planFor(jobs[0].work_date) : null;
+    const parts = splitPlan || (plan?.split && !plan.legacy ? plan.parts : null);
+    if (!parts) return jobs;
+    const shares = sharesOf(plan || { split: true, parts });
+    return [...parts.map((x, i) => ({ ...jobs[0], id: `${jobs[0].id}-part${i}`, work_date: x.date, start_time: fmtHM(x.start), end_time: fmtHM(x.end), end_date: null,
+      part_qty: shares ? shares[i] : null, _part: i })), ...jobs.slice(1)];
+  };
+  const capCfg = () => ctx.capacityCfg || ctx.capacity;
+  const othersForCap = () => ctx.assignments.filter((x) => !ownIds.includes(x.id));
+  /** Test capacity over a limit: [{ kind: 'capacity', date, name, n, max, at, seq, part }] */
+  const capacityItems = () => {
+    const jobs = partRows();
+    if (!jobs.length || !isTestingJob(jobs[0], ctx.capacity) || !jobs[0].start_time) return [];
+    const others = othersForCap();
+    const out = [];
     for (const job of jobs) {
       for (let d = job.work_date; d <= endDateOf(job); d = toISO(addDays(fromISO(d), 1))) {
-        const c = capacityForDay([...others, ...jobs], ctx.capacityCfg || ctx.capacity, d);
-        for (const m of c.jobMsgs.get(job.id) || []) {
-          const msg = `Test capacity on ${fmtDayShort(fromISO(d))} — ${m}`;
-          if (!msgs.includes(msg)) msgs.push(msg);
-        }
+        const c = capacityForDay([...others, ...jobs], capCfg(), d);
+        for (const f of c.jobFlags.get(job.id) || []) out.push({ kind: 'capacity', date: d, ...f, part: job._part });
       }
     }
-    return msgs;
+    return out;
   };
+  /** Most pumps part i (a row of partRows) can take on its own without going over a limit. */
+  const roomFor = (row, upTo) => maxFitting(upTo, (q) => {
+    const one = counted({ ...row, part_qty: q });
+    return !(capacityForDay([...othersForCap(), one], capCfg(), row.work_date).jobFlags.get(row.id) || []).length;
+  });
+  /** "Reduce quantity per day": each part takes at most what fits; the rest moves to parts with room. */
+  function reduceQtyPerDay() {
+    const rows = partRows().filter((r) => r._part != null);
+    const shares = rows.map((r) => r.part_qty ?? 0);
+    const caps = rows.map((r) => roomFor(r, Number(qty.value) || 0));
+    const res = capShares(shares, caps);
+    shareFixed = Object.fromEntries(res.shares.map((v, i) => [i, v]));
+    if (res.left) toast(`${res.left} pump${res.left === 1 ? '' : 's'} don’t fit in these parts without going over a limit: split into more parts or lower the quantity.`, 'warn');
+    refresh();
+  }
+  /** "Split into more parts": shorter parts, so each part has fewer pumps at once. */
+  function splitIntoMore() {
+    const d = selectedDates()[0];
+    const total = Number(qty.value) || 0;
+    shareFixed = {};
+    for (let k = 0; k < 6; k++) {
+      const plan = planFor(d);
+      if (!plan) return;
+      const rows = partRows().filter((r) => r._part != null);
+      const over = capacityItems().length;
+      if (!over && rows.length) break;
+      const list = rows.length ? rows : proposed();
+      const cap = Math.min(...list.map((r) => roomFor({ ...r, id: r.id }, total)));
+      if (cap <= 0) { toast('There is no room on test at these times, even for one pump: choose another time.', 'error'); break; }
+      const n = Math.max((rows.length || 1) + 1, Math.ceil(total / cap));
+      const next = Math.max(15, Math.ceil(plan.total / n));
+      if (maxPart != null && next >= maxPart) { maxPart = Math.max(15, maxPart - 15); } else maxPart = next;
+      if (qtyMode() !== 'spread') { qtyModeSel.value = 'spread'; qtyModeTouched = true; }
+      if (maxPart <= 15) break;
+    }
+    refresh();
+  }
 
   const refresh = () => {
     renderParts();
@@ -607,51 +764,81 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
     if (repeat) repeat.setDefaultDays(selectedDates().map(isoDow));
 
     const p = personById.get(personSel.value);
+    if (!qtyModeTouched) qtyModeSel.value = isBgNow() ? 'all' : 'spread';
+    const plan0 = first ? planFor(first.work_date) : null;
+    qtyModeField.hidden = isOffice() || !(plan0?.split || plan0?.endsOn || seriesParts || (multiDay.input.checked && isBgNow()));
     renderMini(p, first);
     renderSummary(first, p);
-    const msgs = [];
-    const notes = [];
+    // warnings, one line per type, most important first (overlaps and hours, then capacity, then notes)
+    const items = [];
     if (p) {
-      msgs.push(...ctx.warningsFor({ person_id: p.id, task_id: taskSel.value, ...pumps.values() }, p.name));
+      for (const m of ctx.warningsFor({ person_id: p.id, task_id: taskSel.value, ...pumps.values() }, p.name)) items.push({ kind: /not trained/.test(m) ? 'untrained' : 'station', text: m });
       for (const d of selectedDates()) {
         const ab = ctx.absenceOn(p.id, d);
-        if (ab) msgs.push(`${p.name} is marked ${ABSENCE_TYPES[ab.absence_type] || 'absent'} on ${fmtDayLong(fromISO(d))}.`);
+        if (ab) items.push({ kind: 'absence', text: `${p.name} is marked ${ABSENCE_TYPES[ab.absence_type] || 'absent'} on ${fmtDayLong(fromISO(d))}.` });
       }
-      for (const job of proposed()) {
+      const rows = partRows();
+      for (const job of rows) {
         const asSaved = { ...job, background: bgSel.value === '' ? null : bgSel.value === 'true' };
         // within-hours checks are shown live in the timing summary; "Outside hours" only needs confirming if not agreed
-        if (ctx.hoursWarnings) for (const m of ctx.hoursWarnings(asSaved, p.name, job.work_date)) if (!msgs.includes(m) && !((overtimeOK || splitPlan || planFor(job.work_date)?.split) && /^Outside/.test(m))) msgs.push(m);
-        if (ctx.breakNotes) for (const m of ctx.breakNotes(asSaved, p.name, job.work_date)) if (!notes.includes(m)) notes.push(m);
+        if (ctx.hoursWarnings) for (const m of ctx.hoursWarnings(asSaved, p.name, job.work_date)) if (!((overtimeOK || splitPlan || planFor(first.work_date)?.split || job._part != null) && /^Outside/.test(m))) items.push({ kind: 'hours', text: m });
+        if (ctx.breakNotes) for (const m of ctx.breakNotes(asSaved, p.name, job.work_date)) items.push({ kind: 'note', text: m });
         if (!job.task_id) continue;
-        for (const m of ctx.clashWarnings(job, personById)) if (!msgs.includes(m)) msgs.push(m);
+        const c = clashes(job, ctx.assignments.filter((o) => !ownIds.includes(o.id)), ctx.taskById, { isShared: (id) => (ctx.equipmentShared ? ctx.equipmentShared(id) : false) });
+        for (const o of c.person) {
+          // the day the overlap is on (a block over several days: the other job's day)
+          const day = o.work_date >= job.work_date ? o.work_date : job.work_date;
+          items.push({ kind: 'overlap', date: day, name: ctx.taskById.get(o.task_id)?.name || 'job', at: hm(o.start_time) });
+        }
+        for (const o of c.equipment) {
+          items.push({ kind: 'equipment', text: `${ctx.equipmentById.get(job.equipment_id)?.name || 'Equipment'} is also booked for ${personById.get(o.person_id)?.name || 'someone'} (${fmtDayShort(fromISO(o.work_date))}${o.start_time ? ' ' + hm(o.start_time) : ''}).` });
+        }
       }
     }
     const wrongStation = first && stationMismatch(first, ctx.capacity);
-    if (wrongStation) msgs.push(wrongStation);
-    msgs.push(...capacityWarnings());
-    if (first && !first.start_time && isTestingJob(first, ctx.capacity)) notes.push('No times set — this test job is not counted in test capacity until you add a start and end time.');
-    mount(warnBox, msgs.map((m) => h('p', { class: 'warn-box' }, `⚠ ${m}`)), notes.map((m) => h('p', { class: 'note-box' }, /^Works through/.test(m) ? `⏰ ${m}` : `ℹ ${m}`)));
-    return msgs;
+    if (wrongStation) items.push({ kind: 'station', text: wrongStation });
+    items.push(...capacityItems());
+    if (first && !first.start_time && isTestingJob(first, ctx.capacity)) items.push({ kind: 'note', text: 'No times set: this test job is not counted in test capacity until you add a start and end time.' });
+    const groups = groupWarnings(items);
+    const spreadParts = Boolean(plan0?.split && !plan0.legacy && qtyMode() === 'spread' && !isBgNow());
+    mount(warnBox, groups.map((g) => {
+      const icon = g.level === 'note' ? (/^Works through/.test(g.text) ? '⏰' : 'ℹ') : '⚠';
+      const actions = g.kind === 'overlap' && !plan0?.legacy
+        ? [h('button', { type: 'button', class: 'btn btn-xs btn-primary', onclick: startAtNextFree }, 'Start at next free time')]
+        : g.kind === 'capacity' && !isBgNow() && !plan0?.legacy && Number(qty.value) > 0
+          ? [h('button', { type: 'button', class: 'btn btn-xs btn-primary', onclick: splitIntoMore }, 'Split into more parts'),
+            spreadParts ? h('button', { type: 'button', class: 'btn btn-xs', onclick: reduceQtyPerDay }, 'Reduce quantity per day') : null]
+          : [];
+      const body = g.details.length > 1
+        ? h('details', { class: 'warn-details' }, h('summary', {}, `${icon} ${g.text}`), h('ul', {}, g.details.map((x) => h('li', {}, x))))
+        : `${icon} ${g.text}`;
+      return h('div', { class: g.level === 'note' ? 'note-box' : 'warn-box', 'data-kind': g.kind }, body,
+        actions.length ? h('div', { class: 'ts-actions warn-actions' }, actions) : null);
+    }));
+    return groups.filter((g) => g.level !== 'note').map((g) => g.text);
   };
-  /** The person's day as a mini timeline, with this job on it — for a job over several days, every day a part lands on. */
+  const t0bg = () => isBgNow();
+  /** The person's day as a mini timeline, with this job on it; for a job over several days, every day a part lands on. */
   function renderMini(p, job) {
     if (!p || !job || !ctx.dayOf) { mount(miniBox); return; }
     const d = job.work_date;
     const plan = planFor(d);
-    if (plan?.split) {
+    if (plan?.split || (plan?.endsOn && !t0bg())) {
       const dayList = [...new Set(plan.parts.map((x) => x.date))];
+      const shares = sharesOf(plan);
       const inWeek = (dd) => (!ctx.from || dd >= ctx.from) && (!ctx.to || dd <= ctx.to);
       const di = quickDays(p.id);
       const jobsFor = (dd) => (inWeek(dd)
         ? (() => { const { attended, background } = ctx.jobsOn(p.id, dd); return [...attended, ...background].filter((x) => !ownIds.includes(x.id)); })()
         : (di(dd)?.busy || []).map(([s0, e0], i) => ({ id: `busy${i}`, person_id: p.id, work_date: dd, start_time: fmtHM(s0), end_time: fmtHM(e0), task_id: null, background: false })));
       mount(miniBox,
-        h('div', { class: 'mini-head' }, h('b', {}, `Where the parts will land`), ` · ${p.name.split(' ')[0]} · ${FILL_TEXT[fill]}`),
+        h('div', { class: 'mini-head' }, h('b', {}, plan.legacy ? 'Where the parts will land after “Convert to parts”' : 'Where the parts will land'), ` · ${p.name.split(' ')[0]} · ${FILL_TEXT[fill]}`),
         dayList.map((dd) => h('div', { class: 'mini-part-day', 'data-day': dd },
           h('div', { class: 'mini-sub muted small' }, fmtDayShort(fromISO(dd)), ctx.hoursFor ? ` · hours ${hoursText(ctx.hoursFor(p.id, dd))}` : ''),
           miniDay({
             ctx, jobs: jobsFor(dd), iso: dd, hours: ctx.hoursFor ? ctx.hoursFor(p.id, dd) : ctx.hours, absent: ctx.absenceOn(p.id, dd),
-            proposed: plan.parts.map((x, i) => ({ ...x, i })).filter((x) => x.date === dd).map((x) => ({ s: x.start, e: x.end, bg: false, label: `Part ${x.i + 1} · ${fmtHM(x.start)}–${fmtHM(x.end)}` })),
+            proposed: plan.parts.map((x, i) => ({ ...x, i })).filter((x) => x.date === dd).map((x) => ({ s: x.start, e: x.end, bg: false,
+              label: `Part ${x.i + 1} · ${fmtHM(x.start)} to ${fmtHM(x.end)}${shares ? ` · ×${shares[x.i]}` : ''}` })),
           }))));
       return;
     }
@@ -679,7 +866,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
   startTime.addEventListener('change', () => { startTouched = true; });
   // 'input' only: a 'change' on blur would redraw the summary under the mouse and swallow a click on its buttons
   for (const el of [startTime, endTime, workDur]) el.addEventListener('input', changed);
-  qty.addEventListener('input', refresh);
+  qty.addEventListener('input', () => { shareFixed = {}; refresh(); });
 
   const save = async () => {
     error.textContent = '';
@@ -697,7 +884,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
     if ((endTime.value || workDur.value) && !startTime.value) { error.textContent = 'Add a start time (or clear the end / work time).'; return false; }
     if (durMode === 'work' && workDur.value && parseDuration(workDur.value) == null) { error.textContent = 'Enter the work time like 1h 30m, 2h or 45m.'; return false; }
     if (multiDay.input.checked && !endDate.value) { error.textContent = 'Choose the last day (Ends on), or untick "Runs over several days".'; return false; }
-    if (endDate.value && endDate.value <= dates[0]) { error.textContent = '"Ends on" must be after the first day — or untick "Runs over several days".'; return false; }
+    if (endDate.value && endDate.value <= dates[0]) { error.textContent = '"Ends on" must be after the first day (or untick "Runs over several days").'; return false; }
     if (endDate.value && (dates.length > 1 || rep.pattern)) { error.textContent = 'With an end date, tick only the start day and don’t repeat.'; return false; }
     if ((rep.pattern === 'weekly' || rep.pattern === 'every_n_weeks') && !rep.weekdays.length) { error.textContent = 'Choose the day(s) it repeats on.'; return false; }
     if (rep.end_date && rep.end_date < dates[0]) { error.textContent = '"Repeat until" is before the start.'; return false; }
@@ -766,7 +953,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
       });
       if (reportError(err, 'Saving recurring job')) return false;
       const { data: added } = await extend();
-      toast(values.person_id ? `Recurring job created — ${added ?? 0} job${added === 1 ? '' : 's'} planned ahead.` : 'Recurring job saved — waiting for a person (see "Recurring jobs").', 'success');
+      toast(values.person_id ? `Recurring job created: ${added ?? 0} job${added === 1 ? '' : 's'} planned ahead.` : 'Recurring job saved: waiting for a person (see "Recurring jobs").', 'success');
       onSaved();
       return true;
     }
@@ -775,11 +962,14 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
 
     // Attended jobs with times that run over several working days (or already do) are saved as
     // ONE job: its parts re-flow from the first start and re-use the job's rows — never duplicates.
-    const flowable = !multiDay.input.checked && !isBgNow() && Boolean(startTime.value) && !assignment?.recurring_id && !rep.pattern;
+    // attended jobs with an end date become parts in free time (one kept as a block: only on "Convert to parts")
+    const endsOnParts = multiDay.input.checked && !isBgNow() && Boolean(startTime.value) && (!legacyEndsOn || converting);
+    const flowable = (!multiDay.input.checked || endsOnParts) && !isBgNow() && Boolean(startTime.value) && !assignment?.recurring_id && !rep.pattern;
     const plans = flowable ? dates.map(planFor) : [];
-    if (flowable && plans.every(Boolean) && (plans.some((x) => x.split) || seriesParts)) {
+    if (flowable && plans.every(Boolean) && (plans.some((x) => x.split || x.endsOn) || seriesParts || maxPart != null)) {
       const shared = { ...values };
       delete shared.start_time; delete shared.end_time;
+      shared.qty_mode = qtyMode();   // "Quantity is" (migration 016; ignored before it)
       const fresh = isNew ? { rows: [] } : await loadJobRows(assignment);   // always the job as saved now
       if (reportError(fresh.error, 'Saving')) return false;
       const before = fresh.rows || [];
@@ -788,21 +978,32 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
         const plan = plans[i];
         const t = timesFor(d);
         let parts = plan.parts;
-        if (plan.split || (!isNew && before.length > 1 && !overtimeOK)) {
+        let total = plan.total;
+        if (plan.endsOn) {
+          // its work time between the start and the end date, with the person's hours and absences, as parts in free time
+          const dayInfo = await dayInfoFor(ctx, values.person_id, d, { exclude: before.map((r) => r.id) });
+          total = endsOnWork({ date: d, start: t.s, endDate: endDate.value, endTime: endTime.value ? toMin(endTime.value) : null, pause: t.pause, dayInfo }) || plan.total;
+          parts = planSeries({ date: d, start: t.s, total, pause: t.pause, dayInfo, fill, maxPart });
+        } else if (plan.split || maxPart != null || (!isNew && before.length > 1 && !overtimeOK)) {
           if (splitPlan && i === 0) parts = splitPlan;
           else {
             const dayInfo = await dayInfoFor(ctx, values.person_id, d, { exclude: before.map((r) => r.id) });
-            parts = editJob({ current: isNew ? [] : partsOf(before), date: d, start: t.s, total: plan.total, pause: t.pause, dayInfo, fill });
+            parts = editJob({ current: isNew ? [] : partsOf(before), date: d, start: t.s, total: plan.total, pause: t.pause, dayInfo, fill, maxPart });
           }
         }
-        const { rows, remove } = diffParts(isNew ? [] : before, parts, shared, { total: plan.total });
+        // each part's share of the quantity: as shown in the form (hand edits kept), else by work time
+        const preview = plan.parts.length === parts.length ? sharesOf({ ...plan, split: parts.length > 1 }) : null;
+        const shares = parts.length > 1 && qtyMode() === 'spread' && values.qty_target != null
+          ? preview || sharesFor(parts, { total: values.qty_target, mode: 'spread', keep: storedShares })
+          : null;
+        const { rows, remove } = diffParts(isNew ? [] : before, parts, shared, { total, shares });
         const out = await saveParts({ rows, remove });
         if (reportError(out.error, 'Saving')) return false;
-        made.push({ parts, headId: out.headId });
+        made.push({ parts, headId: out.headId, shares });
       }
       const m = made[0];
       const msg = made.length > 1 ? `Added to ${made.length} days (each job that runs past finish continues on the next working day).`
-        : m.parts.length > 1 ? `${splitText(m.parts, fill)}.` : before.length > 1 ? 'Saved — now fits in one day.' : 'Saved.';
+        : `${converting ? 'Converted to parts. ' : ''}${m.parts.length > 1 ? `${splitText(m.parts, fill)}.` : before.length > 1 ? 'Saved, now fits in one day.' : 'Saved.'}`;
       toast(msg, 'success', made.length === 1 ? [
         { label: 'Undo', onClick: async () => { if (await restoreJob(before, m.headId)) onSaved(); } },
         { label: 'Edit', onClick: () => openWholeJob({ ...formArgs, person }, m.headId) },
@@ -870,7 +1071,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
             const idx = cur.findIndex((x) => x.id === (openedId || assignment.id));
             const dayInfo = await dayInfoFor(ctx, head.person_id, before[0].work_date);
             const res = removePart({ current: cur, index: idx < 0 ? opened : idx, pause: head.pause_for_breaks !== false, dayInfo });
-            const { rows, remove } = diffParts(before, res.parts, { ...pickShared(head), qty_done: head.qty_done ?? null }, { total: res.total });
+            const { rows, remove } = diffParts(before, res.parts, { ...pickShared(head), qty_done: head.qty_done ?? null }, { total: res.total, shares: reflowShares(ctx, before, res.parts) });
             const out = await saveParts({ rows, remove });
             if (reportError(out.error, 'Deleting')) return false;
             headId = out.headId;
@@ -922,6 +1123,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
       h('div', { class: 'form-grid form-grid-2' }, modelField, typeField),
       pumps.mixBox,
       qtyRow,
+      qtyModeField,
       h('fieldset', { class: 'skills-fieldset' },
         h('legend', {}, 'Timing & equipment (optional)'),
         h('div', { class: 'form-grid form-grid-3 timing-grid' },
@@ -937,7 +1139,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
         demandField,
       ),
       repeat ? h('fieldset', { class: 'skills-fieldset' }, h('legend', {}, '🔁 Repeat'), repeat.el) : null,
-      assignment?.recurring_id ? h('p', { class: 'muted small' }, `🔁 Part of a recurring series${ctx.recurringById?.get(assignment.recurring_id) ? ` — ${describeRepeat(ctx.recurringById.get(assignment.recurring_id))}` : ''}.`) : null,
+      assignment?.recurring_id ? h('p', { class: 'muted small' }, `🔁 Part of a recurring series${ctx.recurringById?.get(assignment.recurring_id) ? `: ${describeRepeat(ctx.recurringById.get(assignment.recurring_id))}` : ''}.`) : null,
       notesBottom,
       warnBox,
       error,
@@ -945,6 +1147,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
     actions,
   });
   if (seriesParts) multiDay.el.hidden = true;   // a job over several days is shown by its parts instead
+  qtyModeSel.value = qtyModeOf(src, src ? isBackground(src, ctx.taskById.get(src.task_id)) : false);
   const initWork = seriesTotal ?? copyFrom?._total ?? null;
   if (initWork != null) {
     durMode = 'work';
@@ -1015,18 +1218,18 @@ async function deleteRecurring(ctx, assignment, scope) {
 export function editTemplate({ ctx, template, personById, onSaved }) {
   const t = template || { pattern: 'workdays', weekdays: [1, 2, 3, 4, 5], start_date: toISO(today()) };
   const title = h('input', { type: 'text', maxlength: 80, value: t.title || '', placeholder: 'e.g. Rental repairs' });
-  const personSel = h('select', {}, h('option', { value: '' }, '— Not assigned yet —'),
+  const personSel = h('select', {}, h('option', { value: '' }, '(Not assigned yet)'),
     options([...personById.values()].filter((p) => p.active || p.id === t.person_id), t.person_id));
   personSel.value = t.person_id || '';
-  const taskSel = h('select', {}, options(ctx.tasks, t.task_id, { blank: t.task_id ? null : '— choose a task —' }));
+  const taskSel = h('select', {}, options(ctx.tasks, t.task_id, { blank: t.task_id ? null : '(choose a task)' }));
   const pumps = pumpFields(ctx, t, taskSel, { mix: false });   // recurring templates: no per-model list
-  const typeSel = h('select', {}, options(ctx.types, t.build_type_id ?? ctx.defaultType?.id, { blank: '— none —' }));
+  const typeSel = h('select', {}, options(ctx.types, t.build_type_id ?? ctx.defaultType?.id, { blank: '(none)' }));
   const qty = h('input', { type: 'number', min: 0, step: 1, value: t.qty_target ?? '' });
   const startTime = h('input', { type: 'time', step: 300, value: hm(t.start_time) ?? '' });
   const endTime = h('input', { type: 'time', step: 300, value: hm(t.end_time) ?? '' });
   const bgSel = h('select', {}, h('option', { value: '' }, 'Task default'), h('option', { value: 'true' }, '⏱ Background / unattended'), h('option', { value: 'false' }, 'Attended'));
   bgSel.value = t.background == null ? '' : String(t.background);
-  const equipSel = h('select', {}, options(ctx.equipment, t.equipment_id, { blank: '— none —' }));
+  const equipSel = h('select', {}, options(ctx.equipment, t.equipment_id, { blank: '(none)' }));
   const startDate = h('input', { type: 'date', value: t.start_date, required: true });
   const notes = h('textarea', { rows: 2, maxlength: 500 }, t.notes ?? '');
   const repeat = repeatFields(t);
@@ -1042,7 +1245,7 @@ export function editTemplate({ ctx, template, personById, onSaved }) {
     body: h('div', { class: 'stack' },
       h('div', { class: 'form-grid form-grid-2' }, field('Name', title), field('Person', personSel, 'Jobs are created once a person is chosen.')),
       h('div', { class: 'form-grid form-grid-2 times-first' },
-        field('Start time', startTime, 'Set the time yourself — leave empty for all day.'),
+        field('Start time', startTime, 'Set the time yourself: leave empty for all day.'),
         field('End time', endTime, 'Earlier than start = runs overnight.')),
       field('Task / operation', taskSel),
       h('div', { class: 'form-grid form-grid-2' }, field('Pump model', pumps.modelSel), field('Build type', typeSel)),
@@ -1086,7 +1289,7 @@ export function editTemplate({ ctx, template, personById, onSaved }) {
           }
           if (reportError(err, 'Saving recurring job')) return false;
           const { data: added } = await extend();
-          toast(values.person_id ? `Saved — ${added ?? 0} job${added === 1 ? '' : 's'} planned ahead.` : 'Saved — waiting for a person.', 'success');
+          toast(values.person_id ? `Saved: ${added ?? 0} job${added === 1 ? '' : 's'} planned ahead.` : 'Saved: waiting for a person.', 'success');
           onSaved();
           return true;
         },
@@ -1124,7 +1327,7 @@ export async function saveTemplateTimes({ template, start, end, hasJobs, onSaved
       const { dialog } = openModal({
         title: 'Change times',
         body: h('div', { class: 'stack-sm' },
-          h('p', {}, `New times for “${template.title || 'Recurring job'}”: ${start || 'all day'}${end ? ` – ${end}` : ''}.`),
+          h('p', {}, `New times for “${template.title || 'Recurring job'}”: ${start || 'all day'}${end ? ` to ${end}` : ''}.`),
           h('p', { class: 'muted small' }, 'Jobs you changed individually (“this one only”) keep their own times. To change just one day, open that job in the planner.')),
         actions: [
           { label: 'Cancel', onClick: pickScope(null) },

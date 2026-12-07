@@ -32,7 +32,7 @@ export function renderAccount(main) {
       h('section', { class: 'card' },
         h('h2', {}, 'Details'),
         h('dl', { class: 'details' },
-          h('dt', {}, 'Name'), h('dd', {}, p.full_name || '—'),
+          h('dt', {}, 'Name'), h('dd', {}, p.full_name || 'Unknown'),
           h('dt', {}, 'E-mail'), h('dd', {}, p.email),
           h('dt', {}, 'Role'), h('dd', {}, h('span', { class: `role-badge role-${p.app_role}` }, p.app_role)),
           h('dt', {}, 'Permissions'), h('dd', {},

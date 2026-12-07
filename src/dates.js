@@ -47,6 +47,6 @@ export const fmtDate = (d) => fmt({ day: 'numeric', month: 'short', year: 'numer
 
 /** "23–27 Nov 2026" or "30 Nov – 4 Dec 2026". */
 export function fmtRange(a, b) {
-  if (a.getMonth() === b.getMonth()) return `${a.getDate()}–${fmtDate(b)}`;
-  return `${fmt({ day: 'numeric', month: 'short' }).format(a)} – ${fmtDate(b)}`;
+  if (a.getMonth() === b.getMonth()) return `${a.getDate()} to ${fmtDate(b)}`;
+  return `${fmt({ day: 'numeric', month: 'short' }).format(a)} to ${fmtDate(b)}`;
 }

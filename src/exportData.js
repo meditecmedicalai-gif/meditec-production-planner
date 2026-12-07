@@ -1,11 +1,12 @@
 // Rows for the Excel export (no DOM, no Excel library — see exportXlsx.js).
 // Times are minutes from midnight; dates are "YYYY-MM-DD".
+import { counted, countsQty, shownQty } from './quantity.js';
 import { toISO, fromISO, addDays } from './dates.js';
 import { isTimed, placeOn, fmtMin } from './daytime.js';
 import { endDateOf, pumpQtys, ABSENCE_TYPES } from './jobs.js';
 
 /** "QPro 2000 · Quality testing ×5" */
-const jobTextPlain = (ctx, a) => [ctx.pump(a), ctx.taskById.get(a.task_id)?.name].filter(Boolean).join(' · ') + (a.qty_target != null ? ` ×${a.qty_target}` : '');
+const jobTextPlain = (ctx, a) => [ctx.pump(a), ctx.taskById.get(a.task_id)?.name].filter(Boolean).join(' · ') + (a.qty_target != null ? ` ×${shownQty(a)}` : '');
 
 export const SLICE = { job: 'Job', free: 'Free', break: 'Break', lunch: 'Lunch', absent: 'Absent', off: 'Not working' };
 
@@ -23,7 +24,7 @@ export function exportRows(ctx, { from, to, personIds = [], demand = null, todos
   const days = daysBetween(from, to);
   const people = ctx.people.filter((p) => (personIds.length ? personIds.includes(p.id) : p.active
     || ctx.assignments.some((a) => a.person_id === p.id)));
-  const taskName = (id) => ctx.taskById.get(id)?.name || '—';
+  const taskName = (id) => ctx.taskById.get(id)?.name || 'Unknown';
   const timesheet = [];
   const absences = [];
   const per = new Map(); // person → { tasks: Map(task → minutes), busy, free, brk, absent, untimed }
@@ -45,7 +46,7 @@ export function exportRows(ctx, { from, to, personIds = [], demand = null, todos
       if (absence) {
         const type = ABSENCE_TYPES[absence.absence_type] || absence.absence_type;
         if (hrs.works) {
-          items.push({ ...base, kind: 'absent', start: day.ws, end: day.we, minutes: workMin, task: `Absent — ${type}`, notes: absence.notes || '' });
+          items.push({ ...base, kind: 'absent', start: day.ws, end: day.we, minutes: workMin, task: `Absent: ${type}`, notes: absence.notes || '' });
           absences.push({ date: iso, person: p.name, type, hours: workMin / 60, notes: absence.notes || '' });
           sum.absent += workMin;
         }
@@ -68,7 +69,7 @@ export function exportRows(ctx, { from, to, personIds = [], demand = null, todos
         const row = {
           ...base, kind: 'job', task: taskName(a.task_id), pump: office ? '' : ctx.pump(a) || '',
           category: office ? 'Office' : 'Production', qtyDone: office || continuing || a.part_of ? null : a.qty_done ?? null,
-          qty: continuing || a.part_of ? null : a.qty_target, type: ctx.typeById.get(a.build_type_id)?.name || '',
+          qty: continuing || !countsQty(a) ? null : shownQty(a), type: ctx.typeById.get(a.build_type_id)?.name || '',
           station: ctx.equipmentById.get(a.equipment_id)?.name || '', mode: bg ? 'Background' : 'Attended',
           recurring: a.recurring_id ? 'Y' : 'N',
           notes: [continuing ? `continues from ${a.work_date}` : null, endDateOf(a) > iso ? 'continues next day' : null, a.notes].filter(Boolean).join(' · '),
@@ -123,7 +124,7 @@ export function exportRows(ctx, { from, to, personIds = [], demand = null, todos
     if (linked && task?.counts_as_output) r.linked += qty;
     if (task?.counts_as_output) r.built += qty; else if (task?.is_testing) r.tested += qty; else r.other += qty;
   };
-  const inRange = ctx.assignments.filter((a) => !a.part_of && a.work_date >= from && a.work_date <= to
+  const inRange = ctx.assignments.filter((a) => countsQty(a) && a.work_date >= from && a.work_date <= to
     && (!personIds.length || personIds.includes(a.person_id)) && (a.pump_model_id || a.any_pump));
   for (const a of inRange) {
     const task = ctx.taskById.get(a.task_id);
@@ -132,16 +133,16 @@ export function exportRows(ctx, { from, to, personIds = [], demand = null, todos
     if (task?.category === 'office') continue;
     // per pump model (mixed pumps: each model its own row; not identified yet → "Any / unknown pump").
     // Units done fill the listed pumps in order.
-    let doneLeft = a.qty_done || 0;
-    for (const x of pumpQtys(a)) {
+    let doneLeft = a.part_of ? 0 : a.qty_done || 0;   // units done count once, on part 1
+    for (const x of pumpQtys(counted(a))) {
       const d = Math.min(doneLeft, x.qty); doneLeft -= d;
-      add(x.pump_model_id ? ctx.modelById.get(x.pump_model_id)?.name || '—' : 'Any / unknown pump', type, task, x.qty, linked, d);
+      add(x.pump_model_id ? ctx.modelById.get(x.pump_model_id)?.name || 'Unknown' : 'Any / unknown pump', type, task, x.qty, linked, d);
     }
   }
   // Demand due in the range (or overdue and not done): needed, completed at the last stage, still to do
   for (const { note: n, state: s } of dueDemand(demand, from, to)) {
     if (!n.pump_model_id && !n.any_pump) continue;
-    const r = pumpRow(n.any_pump ? 'Any / mixed pump' : demand.modelById.get(n.pump_model_id)?.name || '—', demand.typeById.get(n.build_type_id)?.name || 'Not specified');
+    const r = pumpRow(n.any_pump ? 'Any / mixed pump' : demand.modelById.get(n.pump_model_id)?.name || 'Unknown', demand.typeById.get(n.build_type_id)?.name || 'Not specified');
     r.demand += n.quantity || 0;
     r.completed += Math.min(s.completed || 0, n.quantity || 0);
     r.toDo += s.toDo || 0;
@@ -158,7 +159,7 @@ export function exportRows(ctx, { from, to, personIds = [], demand = null, todos
       return {
         date: iso,
         areas: c.areas.map((a) => (a.sequential
-          ? { busyHours: a.busy.reduce((t, [s, e]) => t + (e - s), 0) / 60, busy: a.busy.map(([s, e]) => `${fmtMin(s)}–${fmtMin(e)}`).join(', '), overlap: a.peak > 1 ? 'Y' : 'N', label: a.label }
+          ? { busyHours: a.busy.reduce((t, [s, e]) => t + (e - s), 0) / 60, busy: a.busy.map(([s, e]) => `${fmtMin(s)} to ${fmtMin(e)}`).join(', '), overlap: a.peak > 1 ? 'Y' : 'N', label: a.label }
           : { peak: a.peak, at: a.peak ? a.at : '', over: a.peak > a.max ? 'Y' : 'N', label: a.label })),
         untimed: c.untimed.length,
         untimedJobs: c.untimed.map((u) => jobTextPlain(ctx, u.job)).join('; '),
@@ -176,7 +177,7 @@ export function exportRows(ctx, { from, to, personIds = [], demand = null, todos
       stages: (s.stages || []).map((st) => `${st.name} ${st.planned}/${n.quantity ?? '?'} planned, ${st.done} done`).join(' → '),
       status: { open: 'Needs planning', partly: 'Partly planned', planned: 'Fully planned', done: 'Done' }[s.status] + (s.overridden ? ' (set by hand)' : ''),
       tooLate: s.tooLate ? s.lastFinish : null,
-      jobs: s.jobs.map((a) => `${a.work_date} ${(demand.personById.get(a.person_id)?.name || '—').split(' ')[0]} ${demand.taskById.get(a.task_id)?.name || ''} ×${a.qty_target ?? '?'}${a.qty_done != null ? ` (${a.qty_done} done)` : ''}`).join('; '),
+      jobs: s.jobs.map((a) => `${a.work_date} ${(demand.personById.get(a.person_id)?.name || 'Unknown').split(' ')[0]} ${demand.taskById.get(a.task_id)?.name || ''} ×${a.qty_target ?? '?'}${a.qty_done != null ? ` (${a.qty_done} done)` : ''}`).join('; '),
       priority: n.priority, askedBy: demand.nameOf(n.created_by), comment: n.comment || '',
     }));
 
@@ -188,7 +189,7 @@ export function exportRows(ctx, { from, to, personIds = [], demand = null, todos
       title: t.title, owner: t.owner_id ? todos.nameOf(t.owner_id) : '', due: t.due_date || null, priority: t.priority,
       status: TS[t.status] || t.status, overdue: st.overdue ? 'Y' : 'N',
       checklist: st.checkTotal ? `${st.checkDone} / ${st.checkTotal}` : '',
-      scheduled: st.jobs.map((a) => `${a.work_date}${a.start_time ? ' ' + String(a.start_time).slice(0, 5) : ''} ${(todos.personById.get(a.person_id)?.name || '—').split(' ')[0]}`).join('; '),
+      scheduled: st.jobs.map((a) => `${a.work_date}${a.start_time ? ' ' + String(a.start_time).slice(0, 5) : ''} ${(todos.personById.get(a.person_id)?.name || 'Unknown').split(' ')[0]}`).join('; '),
       hours: st.jobs.reduce((m, a) => m + (a.start_time && a.end_time && (!a.end_date || a.end_date === a.work_date)
         ? (toMinutes(a.end_time) - toMinutes(a.start_time)) : 0), 0) / 60,
       addedBy: todos.nameOf(t.created_by), details: t.details || '',
