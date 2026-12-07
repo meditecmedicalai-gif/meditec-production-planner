@@ -10,7 +10,7 @@ import { capacityConfig, capacityForDay, level, stationMismatch, occupancyText, 
 import { occupancySvg, occupancyPopover } from './occupancy.js';
 import { describe as describeRepeat, matches as repeatMatches } from '../recurring.js';
 import { editAssignment, editTemplate, deleteTemplate, saveTemplateTimes, openWholeJob } from './jobEditor.js';
-import { moveWholeJob, copyWholeJob, loadJobRows, restoreJob, splitText } from '../jobSeries.js';
+import { moveWholeJob, copyWholeJob, loadJobRows, restoreJob, splitText, reflowAround, reflowNotice } from '../jobSeries.js';
 import { editDayHours } from './hoursEditor.js';
 import { openExport } from './exportDialog.js';
 import { openPrintDialog } from './printPeople.js';
@@ -109,6 +109,7 @@ export async function loadRange(from, to) {
     personPatterns: optional(supabase.from('person_work_patterns').select('*').order('effective_from')),
     dayHours: optional(supabase.from('person_day_hours').select('*').gte('work_date', from).lte('work_date', to)),
     overflow: optional(supabase.from('app_settings').select('overflow_mode').eq('id', 1).maybeSingle()),   // migration 013
+    fill: optional(supabase.from('app_settings').select('continued_parts').eq('id', 1).maybeSingle()),     // migration 015
   };
   const keys = Object.keys(q);
   const res = await Promise.all(Object.values(q));
@@ -123,11 +124,11 @@ export async function loadRange(from, to) {
     const ids = r.assignments.map((a) => a.id);
     const roots = [...new Set(r.assignments.map((a) => a.part_of).filter(Boolean))];
     const [kids, parents] = await Promise.all([
-      ids.length ? supabase.from('assignments').select('id, part_of, work_date').in('part_of', ids) : { data: [] },
-      roots.length ? supabase.from('assignments').select('id, part_of, work_date').in('id', roots) : { data: [] },
+      ids.length ? supabase.from('assignments').select('id, part_of, work_date, start_time').in('part_of', ids) : { data: [] },
+      roots.length ? supabase.from('assignments').select('id, part_of, work_date, start_time').in('id', roots) : { data: [] },
     ]);
     const parentIds = (parents.data || []).map((x) => x.id);
-    const siblings = parentIds.length ? await supabase.from('assignments').select('id, part_of, work_date').in('part_of', parentIds) : { data: [] };
+    const siblings = parentIds.length ? await supabase.from('assignments').select('id, part_of, work_date, start_time').in('part_of', parentIds) : { data: [] };
     partRows = [...(kids.data || []), ...(parents.data || []), ...(siblings.data || [])];
   }
   return {
@@ -147,6 +148,8 @@ export async function loadRange(from, to) {
     hours: r.hours || DEFAULT_HOURS,
     // "When a job runs past finish time": continue next working day (default) / ask / overtime
     overflowMode: r.overflow?.overflow_mode || 'continue',
+    // "Continued parts": fill free gaps (default) / one block per day
+    fillMode: r.fill?.continued_parts || 'gaps',
     from, to,
     patterns: r.patterns, patternDays: r.patternDays, personPatterns: r.personPatterns, dayHours: r.dayHours,
     workHours: makeHours({ patterns: r.patterns, patternDays: r.patternDays, personPatterns: r.personPatterns, dayHours: r.dayHours, settings: r.hours }),
@@ -202,7 +205,8 @@ export function makeCtx(data) {
       const all = new Map([...(data.partRows || []), ...data.assignments].map((x) => [x.id, x]));
       const group = [...all.values()].filter((x) => x.id === root || x.part_of === root);
       if (group.length < 2) return null;
-      group.sort((x, y) => (x.work_date < y.work_date ? -1 : x.work_date > y.work_date ? 1 : 0));
+      // in time order: a day may hold two parts (fitted around another job)
+      group.sort((x, y) => (x.work_date < y.work_date ? -1 : x.work_date > y.work_date ? 1 : String(x.start_time || '').localeCompare(String(y.start_time || ''))));
       return { n: group.findIndex((x) => x.id === a.id) + 1, total: group.length, first: group[0] };
     },
     /** Where a job sits on a day: attended multi-day jobs only take each day's working hours. */
@@ -433,13 +437,18 @@ export async function renderPlanner(main) {
     const d = dragging; dragging = null;
     document.querySelectorAll('.drop-ok').forEach((x) => x.classList.remove('drop-ok'));
     if (!d || (d.a.person_id === p.id && d.iso === iso)) return;
-    const r = await moveWholeJob(ctx, d.a, { toDate: iso, personId: p.id, mode: data.overflowMode });
+    const r = await moveWholeJob(ctx, d.a, { toDate: iso, personId: p.id, mode: data.overflowMode, fill: data.fillMode });
     if (!r.ok) return;
     const where = `${fmtDayShort(fromISO(iso))}${p.id !== d.a.person_id ? ` · ${p.name.split(' ')[0]}` : ''}`;
-    toast(r.parts && r.parts.length > 1 ? `Moved — ${splitText(r.parts)}.` : `Moved to ${where}.`, 'success', [
+    toast(r.parts && r.parts.length > 1 ? `Moved — ${splitText(r.parts, data.fillMode)}.` : `Moved to ${where}.`, 'success', [
       { label: 'Undo', onClick: async () => { if (await restoreJob(r.before, r.headId)) reload(); } },
       { label: 'Edit', onClick: () => openWholeJob({ ctx, isoDays, personById, onSaved: reload, person: p }, r.headId) },
     ]);
+    // other jobs' continued parts the moved job now overlaps move out of the way
+    if (!ctx.isBg(d.a)) {
+      const days = r.parts ? [...new Set(r.parts.map((x) => x.date))] : [iso];
+      reflowNotice(await reflowAround(ctx, p.id, days, { except: r.headId, fill: data.fillMode }), reload);
+    }
     reload();
   };
   const dropAttrs = (p, iso) => (admin && view === 'week' ? {
@@ -975,7 +984,7 @@ async function copyLastWeek({ ctx, monday, rows, onDone }) {
   for (const head of seriesToCopy) {
     const { rows, error: e1 } = await loadJobRows(head);
     if (reportError(e1, 'Copying')) return;
-    const r = await copyWholeJob(ctx, rows, 7);
+    const r = await copyWholeJob(ctx, rows, 7, { fill: ctx.fillMode });
     if (reportError(r.error, 'Copying')) return;
   }
   toast(`Copied ${n} job${n === 1 ? '' : 's'}.`, 'success');

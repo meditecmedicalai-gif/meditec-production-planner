@@ -244,6 +244,7 @@ textarea { resize: vertical; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
 .toast-error { background: #9F2E1E; color: #fff; }
 .toast-success { background: #165E33; color: #fff; }
+.toast-warn { background: #8a4b00; color: #fff; }
 .toast-live { background: var(--card); color: var(--text); border: 1px solid var(--brand-line); }
 .toast-hide { opacity: 0; transform: translateY(6px); }
 

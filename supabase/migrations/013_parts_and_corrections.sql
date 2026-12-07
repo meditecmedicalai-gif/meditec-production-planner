@@ -7,8 +7,8 @@
 --     part only" → lock), kept when the job re-flows.
 --  2. app_settings.overflow_mode — "When a job runs past finish time":
 --     'continue' (next working day, default) / 'ask' / 'overtime'.
---  3. One part per job per day: a guard that rejects a second part of the same job
---     on the same day (checked at the end of each save).
+--  3. Parts of one job never overlap: a guard checked at the end of each save
+--     (since 015 a day may hold two parts of a job, e.g. around another job).
 --  4. apply_job_parts(rows, remove) — saves all parts of a job in ONE step: updates
 --     the existing parts, adds only what is missing, removes the rest. If anything
 --     fails nothing is saved, so a job can't end up half-moved or with duplicates.
@@ -39,9 +39,23 @@ alter table public.app_settings drop constraint if exists app_settings_overflow_
 alter table public.app_settings add constraint app_settings_overflow_mode_check check (overflow_mode in ('continue', 'ask', 'overtime'));
 
 -- ---------------------------------------------------------------------
--- 3. One part per job per day (and parts point at part 1, never at another part)
+-- 3. Parts of one job never overlap (and parts point at part 1, never at another part).
+--    (Kept identical in 015, which replaced "one part per job per day".)
 -- ---------------------------------------------------------------------
 create index if not exists assignments_series_day_idx on public.assignments ((coalesce(part_of, id)), work_date);
+
+-- When a row takes place: [start, end) as a timestamp range (no times = the whole day(s)).
+create or replace function public.assignment_span(p_date date, p_start time, p_end time, p_end_date date)
+returns tsrange language sql immutable set search_path = '' as $$
+  select case
+    when p_start is null then tsrange(p_date::timestamp, (coalesce(p_end_date, p_date) + 1)::timestamp)
+    else tsrange(p_date + p_start,
+      case when p_end is null then (coalesce(p_end_date, p_date) + 1)::timestamp
+           when p_end_date is not null and p_end_date > p_date then p_end_date + p_end
+           when p_end <= p_start then (p_date + 1) + p_end
+           else p_date + p_end end)
+  end;
+$$;
 
 create or replace function public.check_job_parts()
 returns trigger language plpgsql set search_path = '' as $$
@@ -52,17 +66,21 @@ begin
   if new.part_of is not null and exists (select 1 from public.assignments h where h.id = new.part_of and h.part_of is not null) then
     raise exception 'A continued part must point at part 1 of its job.' using errcode = '23514';
   end if;
+  -- parts of one job never overlap (a day may have two parts, e.g. around another job)
   if exists (select 1 from public.assignments a
-             where coalesce(a.part_of, a.id) = k and a.work_date = new.work_date and a.id <> new.id) then
-    raise exception 'This job already has a part on % — a job has at most one part per day.', to_char(new.work_date, 'Dy DD Mon')
+             where coalesce(a.part_of, a.id) = k and a.id <> new.id
+               and public.assignment_span(a.work_date, a.start_time, a.end_time, a.end_date)
+                   && public.assignment_span(new.work_date, new.start_time, new.end_time, new.end_date)) then
+    raise exception 'Two parts of this job would overlap on % — parts of a job never overlap.', to_char(new.work_date, 'Dy DD Mon')
       using errcode = '23505';
   end if;
   return null;
 end;
 $$;
 drop trigger if exists one_part_per_day on public.assignments;
-create constraint trigger one_part_per_day
-  after insert or update of work_date, part_of on public.assignments
+drop trigger if exists job_parts_dont_overlap on public.assignments;
+create constraint trigger job_parts_dont_overlap
+  after insert or update of work_date, part_of, start_time, end_time, end_date on public.assignments
   deferrable initially deferred
   for each row when (new.part_of is not null or new.work_minutes is not null)
   execute function public.check_job_parts();
@@ -135,10 +153,12 @@ begin
   if coalesce(array_length(p_remove, 1), 0) > 0 then
     delete from public.assignments where id = any (p_remove) and id <> v_head;
   end if;
-  -- the last check: never two parts of this job on one day
-  select count(*) - count(distinct work_date) into n from public.assignments where coalesce(part_of, id) = v_head;
-  if n > 0 then
-    raise exception 'This job would have two parts on the same day — nothing was saved.' using errcode = '23505';
+  -- the last check: no two parts of this job overlap
+  if exists (select 1 from public.assignments a join public.assignments b
+             on coalesce(a.part_of, a.id) = v_head and coalesce(b.part_of, b.id) = v_head and a.id < b.id
+             and public.assignment_span(a.work_date, a.start_time, a.end_time, a.end_date)
+                 && public.assignment_span(b.work_date, b.start_time, b.end_time, b.end_date)) then
+    raise exception 'Two parts of this job would overlap — nothing was saved.' using errcode = '23505';
   end if;
   return v_head;
 end;

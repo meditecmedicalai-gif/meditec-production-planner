@@ -112,12 +112,12 @@ async function fillJob(pg) { await sel(dlg(pg).getByLabel('Task / operation'), '
   await openAdd(pg, 'pI', 4); await fillJob(pg); await setWork(pg, '15:30', '2h'); await settle(pg, 600);
   sm = await summary(pg);
   const nextTue = fmtShort(D(8));
-  ok(/runs past finish — continues over 2 working days ✓/.test(sm) && /15:30–16:30/.test(sm) && new RegExp(`${nextTue} 08:30–09:30`).test(sm), `auto split shown in the form: Fri 15:30–16:30, then ${nextTue} 08:30–09:30 (weekend and Monday’s holiday skipped): ${sm}`);
+  ok(/runs past finish — continues: 2 parts over 2 working days ✓/.test(sm) && /15:30–16:30/.test(sm) && new RegExp(`${nextTue} 08:30–09:30`).test(sm), `auto split shown in the form: Fri 15:30–16:30, then ${nextTue} 08:30–09:30 (weekend and Monday’s holiday skipped): ${sm}`);
   ok(await dlg(pg).getByRole('button', { name: 'Continue next working day' }).count() === 0 && await dlg(pg).getByRole('button', { name: 'Keep on one day (overtime)' }).isVisible(), 'no prompt — only "Keep on one day (overtime)" to opt out');
   await dlg(pg).locator('.modal-actions .btn-primary').click(); await settle(pg, 900);
   ok(await pg.locator('dialog[open]').count() === 0, 'saved straight away (no "Save anyway?")');
   const note = await pg.locator('.toast').last().textContent();
-  ok(new RegExp(`Split into 2 parts: Fri 15:30–16:30 → Tue 08:30–09:30`).test(note) && /Undo/.test(note) && /Edit/.test(note), 'notice: "Split into 2 parts: Fri 15:30–16:30 → Tue 08:30–09:30. Undo · Edit" — ' + note);
+  ok(new RegExp(`Split into 2 parts \\(fitted into free time\\): Fri 15:30 to 16:30 → Tue 08:30 to 09:30`).test(note) && /Undo/.test(note) && /Edit/.test(note), 'notice: "Split into 2 parts (fitted into free time): Fri 15:30 to 16:30 → Tue 08:30 to 09:30. Undo · Edit" — ' + note);
   await closeAll(pg);
   const p1 = db.assignments.find((a) => a.person_id === 'pI' && a.work_date === D(4) && a.start_time === '15:30');
   const part2 = db.assignments.find((a) => a.part_of === p1?.id);

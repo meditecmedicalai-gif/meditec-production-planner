@@ -253,7 +253,9 @@ export function miniDay({ ctx, jobs, iso, hours, absent, proposed, onPick }) {
   const pos = (m) => ((Math.min(T1, Math.max(T0, m)) - T0) / (T1 - T0)) * 100;
   const width = (s, e) => Math.max(pos(e) - pos(s), 0.8);
   const ticks = []; for (let m = Math.ceil(T0 / 60) * 60; m <= T1; m += 60) ticks.push(m);
-  const clash = proposed && !proposed.bg && day.attended.some((x) => x.s < proposed.e && proposed.s < x.e);
+  // proposed: this job on the day — one { s, e, bg, label? } or a list (the parts of a job over several days)
+  const props = (Array.isArray(proposed) ? proposed : proposed ? [proposed] : []);
+  const clash = props.some((pr) => !pr.bg && day.attended.some((x) => x.s < pr.e && pr.s < x.e));
   const freeTxt = day.free.map(([s, e]) => `${fmtMin(s)}–${fmtMin(e)}`).join(', ');
   return h('div', { class: 'mini-day' },
     h('div', { class: 'mini-track' },
@@ -270,7 +272,8 @@ export function miniDay({ ctx, jobs, iso, hours, absent, proposed, onPick }) {
         return h('span', { class: 'mini-job', style: `left:${pos(x.s)}%;width:${width(x.s, x.e)}%;${type ? `--type-color:${type.color}` : ''}`, title: `${jobText(ctx, x.job)} ${fmtMin(x.s)}–${fmtMin(x.e)}` });
       }),
       day.background.filter((x) => !x.untimed).map((x) => h('span', { class: 'mini-bg', style: `left:${pos(x.s)}%;width:${width(x.s, x.e)}%`, title: `⏱ ${jobText(ctx, x.job)}` })),
-      proposed ? h('span', { class: `mini-this ${clash ? 'clash' : ''} ${proposed.bg ? 'bg' : ''}`, style: `left:${pos(proposed.s)}%;width:${width(proposed.s, proposed.e)}%`, title: 'This job' }) : null,
+      props.map((pr) => h('span', { class: `mini-this ${!pr.bg && day.attended.some((x) => x.s < pr.e && pr.s < x.e) ? 'clash' : ''} ${pr.bg ? 'bg' : ''}`,
+        style: `left:${pos(pr.s)}%;width:${width(pr.s, pr.e)}%`, title: pr.label || 'This job' })),
       absent ? h('span', { class: 'mini-absent' }, ABSENCE_TYPES[absent.absence_type] || 'Absent') : null,
       !absent && day.nonWorking ? h('span', { class: 'mini-absent' }, 'Not working') : null,
     ),

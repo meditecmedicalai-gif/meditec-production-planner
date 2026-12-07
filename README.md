@@ -60,7 +60,9 @@ Live site (once deployed): `https://meditecmedicalai-gif.github.io/meditec-produ
    [`supabase/tests/cleanup_013_parts.sql`](supabase/tests/cleanup_013_parts.sql) (optional, after checking the
    report; safe to run again), and open + Save the jobs marked *open + Save*. Then
    [`014_mixed_pumps.sql`](supabase/migrations/014_mixed_pumps.sql) (the "Allows mixed pumps" task setting —
-   on for Repair and Rework — and the rules for a quantity per pump model on one job).
+   on for Repair and Rework — and the rules for a quantity per pump model on one job), then
+   [`015_continued_parts_gaps.sql`](supabase/migrations/015_continued_parts_gaps.sql) (continued parts fit around
+   existing work: the "Continued parts" setting, and "parts of a job never overlap" instead of "one part per day").
 
 ### 3. Lock down sign-in
 1. **Authentication → Sign In / Providers** (called *Providers* in some versions):
@@ -246,7 +248,8 @@ Pumps are tested several at a time, so the planner adds up the pumps on test tha
   checks demand linked to jobs, `npm run test:office` checks office work, to-dos, stages and completed units,
   `npm run test:parts` checks jobs over several days (auto split, edit any part, move, drag, adjust, delete, copy),
   `npm run test:corrections` checks corrections to completed units, `npm run test:mixed` checks mixed pumps on one
-  job, `npm run test:print` prints real PDFs (one page per person; 40+ jobs; a 15-job day; a week too big for one
+  job, `npm run test:gaps` checks continued parts fitting
+  around existing work, `npm run test:print` prints real PDFs (one page per person; 40+ jobs; a 15-job day; a week too big for one
   page), `npm run test:print-times` checks printed times never overlap the task text, and `npm run test:unit` runs the unit tests
   for the re-flow logic and corrections (`tests/unit/`, plain Node — no browser needed)
   (all need Playwright:
@@ -376,13 +379,27 @@ A job continued over several working days is one job with parts (shown "↪ part
   time, the **total** work time and every part: "Total work time 3h · Part 1 Tue 15:00–16:30 · Part 2 Wed
   08:30–10:00".
 - **Every change re-flows the whole job from its first start** using the person's hours, re-using the job's parts:
-  existing parts are updated or removed, new ones added only if needed. **Never more than one part per job per
-  day** (the database refuses a second one). Changing the work time edits the job's total — it is never applied
+  existing parts are updated or removed, new ones added only if needed. **Parts of one job never overlap** (the
+  database refuses that); a day may hold two parts when one fits around another job. Changing the work time edits the job's total — it is never applied
   again to a single part (this was the cause of duplicate parts piling up).
 - **Moving it moves every part**: change *Starts on* in the form, **drag any part to another day or person**
   (week view, admin), *Duplicate…* or *Copy last week* — all parts shift together and re-flow from the new start
   (e.g. onto the next working day if the person is off). A notice offers **Undo · Edit**.
 - Person, task, pump model, build type, station and notes are the same on every part.
+- **Continued parts fit around existing work.** Each continued part starts at the person's **next free time**
+  that day — after their other attended and office jobs (background ⏱ jobs don't block), within their own hours,
+  skipping absences, one-off changes and non-working days — and fills free gaps in order until the total work time
+  is used. Breaks and lunch pause the work inside a part, as before. **Settings → Planner → "Continued parts"**:
+  - **Fill free gaps** (default): a day's part may be split around another job, e.g. 08:30–10:00, then 11:30–12:15;
+  - **One block per day**: each day gets one block (the first free gap); the rest continues next working day.
+
+  The first part keeps the start you chose. The notice says which was used: *"Split into 3 parts (fitted into free
+  time): Tue 15:00 to 16:30 → Wed 10:45 to 12:30 → Wed 14:00 to 14:45. Undo · Edit"*, and the form's mini timeline
+  shows every day a part will land on before you save.
+- **When another job is added, moved (also by drag-and-drop) or lengthened** over a continued part, that job's parts
+  re-flow so they never overlap — a notice says what moved, with Undo. Parts set by hand (🔒) stay where they are,
+  and you get a warning if something now overlaps them. After *Adjust this part only*, the rest continues from the
+  next working day, so the day you adjusted keeps exactly the times you set.
 - **Adjust this part only** (in the parts list): new times for one part, which is then **🔒 locked** (kept when the
   job re-flows). The following parts either **re-flow to keep the total** or are **locked where they are** (the
   total becomes their sum). Moving the job's date clears the locks.
@@ -589,3 +606,4 @@ This is a planning aid, not a controlled QMS record.
 15. ✅ Jobs over several days as one job (auto split, re-flow, drag-and-drop, adjust a part); completed-unit corrections
 16. ✅ Mixed pumps on one job (Repair, Rework): a quantity per pump model, counted per model everywhere
 17. ✅ Print: one page per person (week landscape / day portrait), automatically fitted to one A4 page
+18. ✅ Continued parts fit around existing work (fill free gaps / one block per day), re-flow when work is added

@@ -9,14 +9,16 @@ import { toISO, fromISO, addDays, today, fmtDayShort, fmtDayLong } from '../date
 import { placeOn, fmtMin, toMin, workDay, nextFree, fmtDur } from '../daytime.js';
 import { hoursText, makeHours } from '../hours.js';
 import { addWork, breakMinutes, workBetween, planWork, dayInfoFrom, parseDuration } from '../timing.js';
-import { planSeries, editJob, adjustPart, removePart, diffParts, partsOf, totalOf, sumWork } from '../series.js';
-import { isSeriesRow, loadJobRows, dayInfoFor, saveParts, restoreJob, splitText, pickShared } from '../jobSeries.js';
+import { planSeries, editJob, adjustPart, removePart, diffParts, partsOf, totalOf, sumWork, lockedClashes, fmt as fmtHM } from '../series.js';
+import { isSeriesRow, loadJobRows, dayInfoFor, quickDayInfo, saveParts, restoreJob, splitText, pickShared, reflowAround, reflowNotice, FILL_TEXT } from '../jobSeries.js';
 import { belowZero } from '../demandModel.js';
 import { coverableNotes } from '../demandModel.js';
 import { noteText } from './demand.js';
 import { miniDay } from './dayTimeline.js';
 
 const ANY = '__any';
+/** Every day a row covers (its start day to its end day). */
+const coveredDays = (row) => { const out = []; for (let d = row.work_date; d <= endDateOf(row); d = toISO(addDays(fromISO(d), 1))) out.push(d); return out; };
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const TEMPLATE_FIELDS = ['title', 'pattern', 'weekdays', 'interval_weeks', ...JOB_FIELDS];
 
@@ -198,12 +200,15 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
   const formArgs = { ctx, isoDays, personById, onSaved };
   // the person's working days for the live preview: from what's loaded at once, then their
   // absences and one-off hours for the next weeks (fetched in the background; saving reloads them)
+  // — and their other jobs, which continued parts fit around (the job's own rows left out)
+  const ownIds = series ? series.map((r) => r.id) : assignment ? [assignment.id] : [];
+  const fill = ctx.fillMode || 'gaps';   // Settings → Planner → "Continued parts"
   const fullDays = new Map();
   const quickDays = (pid) => {
-    if (fullDays.has(pid)) return fullDays.get(pid) || dayInfoFrom((p, d) => ctx.hoursFor(p, d), (p, d) => Boolean(ctx.absenceOn(p, d)), pid);
+    if (fullDays.has(pid)) return fullDays.get(pid) || quickDayInfo(ctx, pid, ownIds);
     fullDays.set(pid, null);
-    dayInfoFor(ctx, pid, isoDays?.[0] || iso || toISO(today())).then((di) => { fullDays.set(pid, di); if (formModal) refresh(); }).catch(() => {});
-    return dayInfoFrom((p, d) => ctx.hoursFor(p, d), (p, d) => Boolean(ctx.absenceOn(p, d)), pid);
+    dayInfoFor(ctx, pid, isoDays?.[0] || iso || toISO(today()), { exclude: ownIds }).then((di) => { fullDays.set(pid, di); if (formModal) refresh(); }).catch(() => {});
+    return quickDayInfo(ctx, pid, ownIds);
   };
   const seriesParts = series && series.length > 1 ? partsOf(series) : null;
   const seriesTotal = seriesParts ? totalOf(series, quickDays(assignment.person_id), assignment.pause_for_breaks !== false) : null;
@@ -397,7 +402,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
     const late = Boolean(t.day && t.e > t.day.we) || !t.day;
     const split = !overtimeOK && (Boolean(splitPlan) || (late && overflowMode === 'continue') || Boolean(seriesParts));
     if (!split) return { total, parts: [{ date: d, start: t.s, end: t.e }], split: false, late };
-    const parts = splitPlan || editJob({ current: seriesParts || [], date: d, start: t.s, total, pause: t.pause, dayInfo: quickDays(personSel.value) });
+    const parts = splitPlan || editJob({ current: seriesParts || [], date: d, start: t.s, total, pause: t.pause, dayInfo: quickDays(personSel.value), fill });
     return { total, parts, split: parts.length > 1, late };
   };
 
@@ -455,7 +460,8 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
       const late = t.e != null && t.e > day.we;
       const plan = planFor(d);
       if (plan?.split && !splitPlan) {
-        lines.push(h('p', { class: 'ts-line ts-ok' }, `${who} · ${seriesParts ? 'one job over' : late ? 'runs past finish — continues over' : 'over'} ${plan.parts.length} working days ✓`),
+        const nDays = new Set(plan.parts.map((x) => x.date)).size;
+        lines.push(h('p', { class: 'ts-line ts-ok' }, `${who} · ${seriesParts ? 'one job:' : late ? 'runs past finish — continues:' : ''} ${plan.parts.length} parts over ${nDays} working day${nDays === 1 ? '' : 's'} ✓`),
           h('ul', { class: 'ts-parts' }, plan.parts.map((x) => h('li', {}, `${fmtDayShort(fromISO(x.date))} ${fmtMin(x.start)}–${fmtMin(x.end)}${x.locked ? ' 🔒' : ''}`))));
         actions.push(h('button', { type: 'button', class: 'btn btn-xs', onclick: () => { overtimeOK = true; refresh(); } }, 'Keep on one day (overtime)'));
       } else if (seriesParts && plan && !plan.split) {
@@ -532,17 +538,19 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
           if (reportError(e0, 'Saving')) return false;
           const head = before.find((r) => !r.part_of) || before[0];
           const pause = head.pause_for_breaks !== false;
-          const dayInfo = await dayInfoFor(ctx, head.person_id, before[0].work_date);
+          const dayInfo = await dayInfoFor(ctx, head.person_id, before[0].work_date, { exclude: before.map((r) => r.id) });
           const cur = partsOf(before);
-          const i = cur.findIndex((c) => c.date === x.date);
+          // the exact part (a day may hold two parts of the job)
+          const i = cur.findIndex((c) => (x.id ? c.id === x.id : c.date === x.date && c.start === x.start));
           if (i < 0) { err.textContent = 'This part has changed — close and open the job again.'; return false; }
-          const res = adjustPart({ current: cur, index: i, start: toMin(st.value), end: toMin(en.value), mode: lock.checked ? 'lock' : 'reflow', total: totalOf(before, dayInfo, pause), pause, dayInfo });
+          const res = adjustPart({ current: cur, index: i, start: toMin(st.value), end: toMin(en.value), mode: lock.checked ? 'lock' : 'reflow', fill, total: totalOf(before, dayInfo, pause), pause, dayInfo });
           const { rows, remove } = diffParts(before, res.parts, { ...pickShared(head), qty_done: head.qty_done ?? null }, { total: res.total });
           const out = await saveParts({ rows, remove });
           if (reportError(out.error, 'Saving')) return false;
           formModal?.close();
           toast(`Part ${index + 1} adjusted${res.parts.length !== cur.length ? ` — the job now has ${res.parts.length} part${res.parts.length === 1 ? '' : 's'}` : ''}.`, 'success',
             [{ label: 'Undo', onClick: async () => { if (await restoreJob(before, out.headId)) onSaved(); } }]);
+          for (const c of lockedClashes(res.parts, dayInfo)) toast(`⚠ The part set by hand on ${fmtDayShort(fromISO(c.date))} ${fmtHM(c.start)} to ${fmtHM(c.end)} overlaps other work.`, 'warn');
           onSaved();
           return true;
         },
@@ -625,10 +633,28 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
     mount(warnBox, msgs.map((m) => h('p', { class: 'warn-box' }, `⚠ ${m}`)), notes.map((m) => h('p', { class: 'note-box' }, /^Works through/.test(m) ? `⏰ ${m}` : `ℹ ${m}`)));
     return msgs;
   };
-  /** The person's day as a mini timeline, with this job on it. */
+  /** The person's day as a mini timeline, with this job on it — for a job over several days, every day a part lands on. */
   function renderMini(p, job) {
     if (!p || !job || !ctx.dayOf) { mount(miniBox); return; }
     const d = job.work_date;
+    const plan = planFor(d);
+    if (plan?.split) {
+      const dayList = [...new Set(plan.parts.map((x) => x.date))];
+      const inWeek = (dd) => (!ctx.from || dd >= ctx.from) && (!ctx.to || dd <= ctx.to);
+      const di = quickDays(p.id);
+      const jobsFor = (dd) => (inWeek(dd)
+        ? (() => { const { attended, background } = ctx.jobsOn(p.id, dd); return [...attended, ...background].filter((x) => !ownIds.includes(x.id)); })()
+        : (di(dd)?.busy || []).map(([s0, e0], i) => ({ id: `busy${i}`, person_id: p.id, work_date: dd, start_time: fmtHM(s0), end_time: fmtHM(e0), task_id: null, background: false })));
+      mount(miniBox,
+        h('div', { class: 'mini-head' }, h('b', {}, `Where the parts will land`), ` · ${p.name.split(' ')[0]} · ${FILL_TEXT[fill]}`),
+        dayList.map((dd) => h('div', { class: 'mini-part-day', 'data-day': dd },
+          h('div', { class: 'mini-sub muted small' }, fmtDayShort(fromISO(dd)), ctx.hoursFor ? ` · hours ${hoursText(ctx.hoursFor(p.id, dd))}` : ''),
+          miniDay({
+            ctx, jobs: jobsFor(dd), iso: dd, hours: ctx.hoursFor ? ctx.hoursFor(p.id, dd) : ctx.hours, absent: ctx.absenceOn(p.id, dd),
+            proposed: plan.parts.map((x, i) => ({ ...x, i })).filter((x) => x.date === dd).map((x) => ({ s: x.start, e: x.end, bg: false, label: `Part ${x.i + 1} · ${fmtHM(x.start)}–${fmtHM(x.end)}` })),
+          }))));
+      return;
+    }
     const { attended, background } = ctx.jobsOn(p.id, d);
     const others = [...attended, ...background].filter((x) => x.id !== assignment?.id);
     const task = ctx.taskById.get(taskSel.value);
@@ -765,8 +791,8 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
         if (plan.split || (!isNew && before.length > 1 && !overtimeOK)) {
           if (splitPlan && i === 0) parts = splitPlan;
           else {
-            const dayInfo = await dayInfoFor(ctx, values.person_id, d);
-            parts = editJob({ current: isNew ? [] : partsOf(before), date: d, start: t.s, total: plan.total, pause: t.pause, dayInfo });
+            const dayInfo = await dayInfoFor(ctx, values.person_id, d, { exclude: before.map((r) => r.id) });
+            parts = editJob({ current: isNew ? [] : partsOf(before), date: d, start: t.s, total: plan.total, pause: t.pause, dayInfo, fill });
           }
         }
         const { rows, remove } = diffParts(isNew ? [] : before, parts, shared, { total: plan.total });
@@ -776,11 +802,14 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
       }
       const m = made[0];
       const msg = made.length > 1 ? `Added to ${made.length} days (each job that runs past finish continues on the next working day).`
-        : m.parts.length > 1 ? `${splitText(m.parts)}.` : before.length > 1 ? 'Saved — now fits in one day.' : 'Saved.';
+        : m.parts.length > 1 ? `${splitText(m.parts, fill)}.` : before.length > 1 ? 'Saved — now fits in one day.' : 'Saved.';
       toast(msg, 'success', made.length === 1 ? [
         { label: 'Undo', onClick: async () => { if (await restoreJob(before, m.headId)) onSaved(); } },
         { label: 'Edit', onClick: () => openWholeJob({ ...formArgs, person }, m.headId) },
       ] : null);
+      // other jobs' continued parts that this now overlaps move out of the way
+      const days = [...new Set(made.flatMap((x) => x.parts.map((p) => p.date)))];
+      reflowNotice(await reflowAround(ctx, values.person_id, days, { except: m.headId, fill }), onSaved);
       onSaved();
       return true;
     }
@@ -789,6 +818,7 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
       const { error: err } = await supabase.from('assignments').insert(rowsToSave);
       if (reportError(err, 'Saving')) return false;
       toast(dates.length > 1 ? `Added to ${dates.length} days.` : 'Saved.', 'success');
+      if (values.person_id && values.start_time && !isBgNow()) reflowNotice(await reflowAround(ctx, values.person_id, rowsToSave.flatMap(coveredDays), { fill }), onSaved);
       onSaved();
       return true;
     }
@@ -804,6 +834,8 @@ function editAssignmentForm({ ctx, person, iso, assignment, isoDays, personById,
     const { error: err } = await supabase.from('assignments').update(rowsToSave[0]).eq('id', assignment.id);
     if (reportError(err, 'Saving')) return false;
     toast('Saved.', 'success');
+    // moved or lengthened: other jobs' continued parts it now overlaps move out of the way
+    if (values.person_id && values.start_time && !isBgNow()) reflowNotice(await reflowAround(ctx, values.person_id, coveredDays(rowsToSave[0]), { fill }), onSaved);
     onSaved();
     return true;
   };
