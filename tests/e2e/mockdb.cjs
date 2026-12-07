@@ -39,6 +39,7 @@ function filt(rows, params) {
     else if (op === 'is') rows = rows.filter(r => val === 'null' ? r[k] == null : String(r[k]) === val);
     else if (op === 'lt') rows = rows.filter(r => r[k] != null && String(r[k]) < val);
     else if (op === 'neq') rows = rows.filter(r => String(r[k]) !== val);
+    else if (op === 'not' && val === 'is.null') rows = rows.filter(r => r[k] != null);
     else if (op === 'gt') rows = rows.filter(r => r[k] != null && String(r[k]) > val);
     else if (op === 'in') { const set = val.replace(/^\(|\)$/g,'').split(',').map(s=>s.replace(/"/g,'')); rows = rows.filter(r => set.includes(String(r[k]))); }
   }
@@ -72,10 +73,16 @@ module.exports = function makeHandler(role, db) {
         rec.end_date = null;
       }
       db.assignments = db.assignments.filter((a) => !remove.includes(a.id) || a.id === head);
-      const mine = db.assignments.filter((a) => (a.part_of || a.id) === head);
-      if (new Set(mine.map((a) => a.work_date)).size !== mine.length) {
+      // parts of one job never overlap (migration 015)
+      const span = (a) => { const t = (x) => { const [h, m] = String(x).split(':').map(Number); return h * 60 + (m || 0); };
+        const d0 = Math.round(new Date(`${a.work_date}T00:00:00Z`).getTime() / 60000);
+        if (!a.start_time) return [d0, d0 + 1440];
+        let e = a.end_time ? t(a.end_time) : 1440; if (a.end_time && e <= t(a.start_time)) e += 1440;
+        return [d0 + t(a.start_time), d0 + e]; };
+      const mine = db.assignments.filter((a) => (a.part_of || a.id) === head).map(span);
+      if (mine.some((x, i) => mine.some((y, j) => j > i && x[0] < y[1] && y[0] < x[1]))) {
         db.assignments = JSON.parse(snapshot);
-        return json(409, { code: '23505', message: 'This job would have two parts on the same day — nothing was saved.' });
+        return json(409, { code: '23505', message: 'Two parts of this job would overlap — nothing was saved.' });
       }
       return json(200, head);
     }

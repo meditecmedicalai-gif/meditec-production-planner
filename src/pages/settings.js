@@ -50,12 +50,31 @@ async function renderPlannerSettings(card) {
     const { error: err } = await supabase.from('app_settings').update({ overflow_mode: sel.value }).eq('id', 1);
     if (!reportError(err, 'Saving')) toast(`When a job runs past finish time: ${OVERFLOW[sel.value][0].toLowerCase()}.`, 'success');
   });
+  // "Continued parts" (migration 015)
+  const { data: fd, error: fe } = await supabase.from('app_settings').select('continued_parts').eq('id', 1).maybeSingle();
+  let fillField = null;
+  if (!fe) {
+    const curF = fd?.continued_parts || 'gaps';
+    const fsel = h('select', { 'aria-describedby': 'fill-hint' }, Object.entries(FILL).map(([k, [label]]) => h('option', { value: k, selected: k === curF }, label)));
+    const fhint = h('p', { class: 'muted small', id: 'fill-hint' }, FILL[curF][1]);
+    fsel.addEventListener('change', async () => {
+      fhint.textContent = FILL[fsel.value][1];
+      const { error: err } = await supabase.from('app_settings').update({ continued_parts: fsel.value }).eq('id', 1);
+      if (!reportError(err, 'Saving')) toast(`Continued parts: ${FILL[fsel.value][0].toLowerCase()}.`, 'success');
+    });
+    fillField = [field('Continued parts', fsel), fhint];
+  }
   mount(card,
     h('h2', {}, 'Planner'),
     field('When a job runs past finish time', sel),
     hint,
-    h('p', { class: 'muted small' }, 'A job continued over several days stays ONE job: editing any part opens the whole job, and moving it moves every part.'));
+    fillField,
+    h('p', { class: 'muted small' }, 'A job continued over several days stays ONE job: editing any part opens the whole job, and moving it moves every part. Continued parts start at the person’s next free time and fit around their other jobs (background ⏱ jobs don’t block).'));
 }
+export const FILL = {
+  gaps: ['Fill free gaps', 'Each day, the work goes into every free gap in turn — a day’s part may be split around another job (e.g. 08:30–10:00, then 11:30–12:15).'],
+  block: ['One block per day', 'Each day gets one block, in the first free gap; the rest continues on the next working day.'],
+};
 
 // ------------------------------------------------------------ work patterns
 async function renderPatterns(card, ctx) {

@@ -203,7 +203,8 @@ test('locked part kept when the total changes; work flows around it', () => {
   const cur = planSeries({ date: '2026-11-24', start: H('09:00'), total: 15 * 60, dayInfo: di });
   const { parts: adj } = adjustPart({ current: cur, index: 1, start: H('13:00'), end: H('16:30'), mode: 'reflow', total: 900, dayInfo: di });
   const longer = editJob({ current: adj, date: '2026-11-24', start: H('09:00'), total: 1000, dayInfo: di });
-  assert.deepEqual(show(longer)[1], '2026-11-25 13:00-16:30');
+  assert.ok(show(longer).includes('2026-11-25 13:00-16:30'), 'the locked part stays where it is');
+  assert.ok(show(longer).includes('2026-11-25 08:30-12:30'), 'the free morning before it is used (fill gaps)');
   assert.equal(sumWork(longer, di), 1000);
   sound(longer, { total: 1000 });
   // moving the job clears the locks: a clean re-flow on the new days

@@ -7,7 +7,7 @@
 -- The whole check is ONE statement. At the end it deliberately stops
 -- with an "error" whose message is the report:
 --
---     RLS CHECK FINISHED: 181 passed, 0 failed ...
+--     RLS CHECK FINISHED: 183 passed, 0 failed ...
 --
 -- Raising that error is what undoes every bit of test data, so nothing
 -- is left behind. Every line should start with PASS.
@@ -263,10 +263,21 @@ begin
       then 'FAIL  setup   "When a job runs past finish time" setting missing — run migration 013'
     else format('PASS  setup   "When a job runs past finish time": %s',
       coalesce((select case overflow_mode when 'continue' then 'continue next working day' when 'ask' then 'ask me' else 'allow overtime' end from public.app_settings where id = 1), 'continue next working day (default)')) end;
-  select count(*) into n from (
-    select 1 from public.assignments a group by coalesce(a.part_of, a.id), a.work_date having count(*) > 1) d;
-  res := res || case when n = 0 then 'PASS  setup   no job has two parts on the same day'
-    else format('FAIL  setup   %s job-day(s) have two or more parts of the same job — run supabase/tests/report_013_parts.sql, then cleanup_013_parts.sql', n) end;
+  -- 015: parts of one job never overlap (two parts on one day are fine around other work)
+  if to_regprocedure('public.assignment_span(date, time, time, date)') is null then
+    res := res || 'FAIL  setup   parts of a job: overlap rule missing — run migration 015'::text;
+  else
+    select count(*) into n from public.assignments a join public.assignments b
+      on coalesce(a.part_of, a.id) = coalesce(b.part_of, b.id) and a.id < b.id and (a.part_of is not null or b.part_of is not null)
+     and public.assignment_span(a.work_date, a.start_time, a.end_time, a.end_date) && public.assignment_span(b.work_date, b.start_time, b.end_time, b.end_date);
+    res := res || case when n = 0 then 'PASS  setup   no two parts of one job overlap'
+      else format('FAIL  setup   %s pair(s) of parts of the same job overlap — run supabase/tests/report_013_parts.sql, then cleanup_013_parts.sql', n) end;
+  end if;
+  res := res || case
+    when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'app_settings' and column_name = 'continued_parts')
+      then 'FAIL  setup   "Continued parts" setting missing — run migration 015'
+    else format('PASS  setup   "Continued parts": %s',
+      coalesce((select case continued_parts when 'block' then 'one block per day' else 'fill free gaps' end from public.app_settings where id = 1), 'fill free gaps (default)')) end;
   select count(*) into n from public.assignments where part_of is not null and qty_done is not null;
   res := res || case when n = 0 then 'PASS  setup   units done are recorded once per job (on part 1)'
     else format('FAIL  setup   %s continued part(s) carry units done — run migration 013 again', n) end;
@@ -784,25 +795,33 @@ begin
       select count(*) into n from public.assignments where coalesce(part_of, id) = job_h;
       res := res || format('%s  admin   moving the job moves both parts (same rows, no duplicates)',
         case when n = 2 and (select work_date from public.assignments where id = job_p) = current_date + 32 then 'PASS' else 'FAIL' end);
+      -- part 1: day+31 15:00–16:30; part 2: day+32 08:30–10:00
       begin
         perform public.apply_job_parts(jsonb_build_array(
           jsonb_build_object('id', job_h, 'work_date', current_date + 33),
-          jsonb_build_object('person_id', pid3, 'task_id', free_task, 'work_date', current_date + 33)));
+          jsonb_build_object('person_id', pid3, 'task_id', free_task, 'work_date', current_date + 33, 'start_time', '15:30', 'end_time', '16:00')));
         ok := false;
       exception when unique_violation then ok := true;
       end;
       select count(*) into n from public.assignments where coalesce(part_of, id) = job_h;
-      res := res || format('%s  admin   saving two parts of one job on the same day is refused and nothing is saved',
+      res := res || format('%s  admin   saving two overlapping parts of one job is refused and nothing is saved',
         case when ok and n = 2 and (select work_date from public.assignments where id = job_h) = current_date + 31 then 'PASS' else 'FAIL' end);
+      perform public.apply_job_parts(jsonb_build_array(
+        jsonb_build_object('id', job_h),
+        jsonb_build_object('id', job_p),
+        jsonb_build_object('person_id', pid3, 'task_id', free_task, 'work_date', current_date + 32, 'start_time', '11:00', 'end_time', '12:00')));
+      select count(*) into n from public.assignments where coalesce(part_of, id) = job_h and work_date = current_date + 32;
+      res := res || format('%s  admin   two parts on one day that don''t overlap are saved (around other work)', case when n = 2 then 'PASS' else 'FAIL' end);
       begin
-        insert into public.assignments (person_id, work_date, task_id, part_of) values (pid3, current_date + 32, free_task, job_h);
+        insert into public.assignments (person_id, work_date, task_id, part_of, start_time, end_time) values (pid3, current_date + 32, free_task, job_h, '09:00', '09:30');
         execute 'set constraints all immediate';
         ok := false;
       exception when unique_violation then ok := true;
       end;
       execute 'set constraints all deferred';
-      res := res || format('%s  admin   a second part on the same day is refused by the database', case when ok then 'PASS' else 'FAIL' end);
-      perform public.apply_job_parts(jsonb_build_array(jsonb_build_object('id', job_h, 'end_time', '17:00', 'work_minutes', null)), array[job_p]);
+      res := res || format('%s  admin   an overlapping part is refused by the database', case when ok then 'PASS' else 'FAIL' end);
+      perform public.apply_job_parts(jsonb_build_array(jsonb_build_object('id', job_h, 'end_time', '17:00', 'work_minutes', null)),
+        array(select id from public.assignments where part_of = job_h));
       select count(*) into n from public.assignments where coalesce(part_of, id) = job_h;
       res := res || format('%s  admin   shortening the job removes the part it no longer needs', case when n = 1 then 'PASS' else 'FAIL' end);
 

@@ -3,9 +3,10 @@
 // undo. The planning itself is in series.js (pure, unit-tested).
 import { supabase } from './supabase.js';
 import { makeHours } from './hours.js';
-import { dayInfoFrom } from './timing.js';
+import { dayInfoFrom, placeJob } from './timing.js';
+import { isBackground } from './jobs.js';
 import { toISO, fromISO, addDays, fmtDayShort } from './dates.js';
-import { partsOf, totalOf, diffParts, planSeries, moveJob, partsText } from './series.js';
+import { partsOf, totalOf, diffParts, planSeries, moveJob, partsText, busyIntervals, editJob, lockedClashes, fmt } from './series.js';
 import { toast, reportError } from './ui.js';
 
 /** Fields shared by every part of a job (applied to all parts on every save). */
@@ -26,20 +27,44 @@ export async function loadJobRows(a) {
 }
 
 /**
- * dayInfo(iso) for a person from `from` onwards (absences and one-off hours loaded for
- * the next `days` days, so a job can continue past the week on screen).
+ * dayInfo(iso) for a person from `from` onwards: their hours, breaks, absences and one-off hours
+ * for the next `days` days, and `busy` — the time their OTHER attended / office jobs take
+ * (background ⏱ jobs don't block). `exclude` = ids of the job's own rows (left out of busy).
  */
-export async function dayInfoFor(ctx, personId, from, days = 60) {
+export async function dayInfoFor(ctx, personId, from, { days = 60, exclude = [] } = {}) {
   const until = toISO(addDays(fromISO(from), days));
-  const [ab, dh] = await Promise.all([
+  const dayBefore = toISO(addDays(fromISO(from), -1));
+  const [ab, dh, jobs] = await Promise.all([
     supabase.from('absences').select('person_id, start_date, end_date').eq('person_id', personId).lte('start_date', until).gte('end_date', from),
     supabase.from('person_day_hours').select('*').eq('person_id', personId).gte('work_date', from).lte('work_date', until).then((x) => (x.error ? { data: [] } : x)),
+    supabase.from('assignments').select('id, person_id, task_id, work_date, start_time, end_time, end_date, background, part_of')
+      .eq('person_id', personId).lte('work_date', until).or(`work_date.gte.${dayBefore},end_date.gte.${from}`)
+      .then((x) => (x.error ? { data: [] } : x)),
   ]);
   const absences = [...(ab.data || []), ...(ctx.absences || []).filter((x) => x.person_id === personId)];
   const hrs = makeHours({ patterns: ctx.patterns || [], patternDays: ctx.patternDays || [], personPatterns: ctx.personPatterns || [],
     dayHours: [...(ctx.dayHours || []).filter((x) => x.person_id !== personId || x.work_date < from), ...(dh.data || [])], settings: ctx.hours });
   const absentOn = (p, iso) => absences.some((x) => x.start_date <= iso && x.end_date >= iso);
-  return dayInfoFrom(hrs.forDay, absentOn, personId);
+  const base = dayInfoFrom(hrs.forDay, absentOn, personId);
+  const isBg = (j) => isBackground(j, ctx.taskById?.get(j.task_id));
+  const place = (j, iso) => placeJob(j, iso, { hoursFor: hrs.forDay, isBg, absentOn });
+  const skip = new Set(exclude);
+  const list = jobs.data || [];
+  return (iso) => {
+    const info = base(iso);
+    return info && { ...info, busy: busyIntervals(list, iso, { isBg, place, exclude: skip }) };
+  };
+}
+
+/** The same, from what the planner has loaded (instant; for the live preview in the form). */
+export function quickDayInfo(ctx, personId, exclude = []) {
+  const base = dayInfoFrom((p, d) => ctx.hoursFor(p, d), (p, d) => Boolean(ctx.absenceOn(p, d)), personId);
+  const skip = new Set(exclude);
+  const mine = (ctx.assignments || []).filter((a) => a.person_id === personId);
+  return (iso) => {
+    const info = base(iso);
+    return info && { ...info, busy: busyIntervals(mine, iso, { isBg: (j) => ctx.isBg(j), place: (j, d) => (ctx.place ? ctx.place(j, d) : null), exclude: skip }) };
+  };
 }
 
 const NEW_COLUMNS = ['work_minutes', 'part_locked'];
@@ -96,8 +121,10 @@ export async function restoreJob(before, headId) {
   return !reportError(error, 'Undo');
 }
 
-/** "Split into 2 parts: Tue 15:30–16:30 → Wed 08:30–09:45" */
-export const splitText = (parts) => `Split into ${parts.length} parts: ${partsText(parts, (iso) => fmtDayShort(fromISO(iso)).split(' ')[0])}`;
+export const FILL_TEXT = { gaps: 'fitted into free time', block: 'one block per day' };
+/** "Split into 3 parts (fitted into free time): Tue 15:00 to 16:30 → Wed 10:45 to 12:30 → Wed 13:00 to 13:30" */
+export const splitText = (parts, fill = 'gaps') => `Split into ${parts.length} parts (${FILL_TEXT[fill] || FILL_TEXT.gaps}): ${partsText(parts, dayName)}`;
+const dayName = (iso) => fmtDayShort(fromISO(iso)).split(' ')[0];
 
 /** A toast with actions (Undo · Edit …). */
 export function actionToast(message, actions, type = 'success') {
@@ -108,7 +135,7 @@ export function actionToast(message, actions, type = 'success') {
  * Move a whole job so that the dragged part `a` lands on `toDate` (optionally for another
  * person). All parts shift together and re-flow from the new start. → { ok, before, headId, parts }
  */
-export async function moveWholeJob(ctx, a, { toDate, personId, mode = 'continue' }) {
+export async function moveWholeJob(ctx, a, { toDate, personId, mode = 'continue', fill = 'gaps' }) {
   const { rows, error } = await loadJobRows(a);
   if (reportError(error, 'Moving')) return { ok: false };
   const head = rows.find((r) => !r.part_of) || rows[0];
@@ -122,10 +149,10 @@ export async function moveWholeJob(ctx, a, { toDate, personId, mode = 'continue'
   const newStart = toISO(addDays(fromISO(current[0].date), delta));
   const overtimeOne = mode === 'overtime' && rows.length === 1;
   if (head.start_time && head.end_time && !head.end_date && !ctx.isBg?.(head) && !overtimeOne) {
-    const dayInfo = await dayInfoFor(ctx, pid, newStart < current[0].date ? newStart : current[0].date);
+    const dayInfo = await dayInfoFor(ctx, pid, newStart < current[0].date ? newStart : current[0].date, { exclude: rows.map((r) => r.id) });
     const pause = head.pause_for_breaks !== false;
     total = totalOf(rows, dayInfo, pause);
-    if (total > 0) parts = moveJob({ current, index, toDate, total, pause, dayInfo });
+    if (total > 0) parts = moveJob({ current, index, toDate, total, pause, dayInfo, fill });
   }
   if (!parts) {
     // untimed, background, "Ends on" or overtime job: shift its dates, nothing to re-flow
@@ -141,7 +168,7 @@ export async function moveWholeJob(ctx, a, { toDate, personId, mode = 'continue'
 }
 
 /** A copy of a whole job starting `days` later (Copy last week), re-flowed with the person's hours. */
-export async function copyWholeJob(ctx, rows, days) {
+export async function copyWholeJob(ctx, rows, days, { fill = 'gaps' } = {}) {
   const head = rows.find((r) => !r.part_of) || rows[0];
   const current = partsOf(rows);
   const toDate = toISO(addDays(fromISO(current[0].date), days));
@@ -149,8 +176,56 @@ export async function copyWholeJob(ctx, rows, days) {
   const dayInfo = await dayInfoFor(ctx, head.person_id, toDate);
   const pause = head.pause_for_breaks !== false;
   const total = totalOf(rows, dayInfo, pause);
-  const parts = planSeries({ date: toDate, start: current[0].start, total, pause, dayInfo });
+  const parts = planSeries({ date: toDate, start: current[0].start, total, pause, dayInfo, fill });
   if (!parts.length) return { skipped: true };
   const { rows: out } = diffParts([], parts, values, { total });
   return saveParts({ rows: out });
+}
+
+/**
+ * Something was added, moved or lengthened on `personId`'s days `dates`: re-flow their OTHER jobs'
+ * continued parts that now overlap other work, so parts never overlap. Locked parts ("Adjust this
+ * part only") stay put and are reported. `except` = head id of a job not to touch (the one just saved).
+ * → { moved: [{ headId, before, parts, name }], locked: [{ name, part }] }
+ */
+export async function reflowAround(ctx, personId, dates, { except = null, fill = 'gaps' } = {}) {
+  const out = { moved: [], locked: [] };
+  if (!personId || !dates?.length) return out;
+  const from = [...dates].sort()[0]; const to = [...dates].sort().at(-1);
+  const { data, error } = await supabase.from('assignments').select('id, part_of').eq('person_id', personId)
+    .gte('work_date', from).lte('work_date', to).not('part_of', 'is', null);
+  if (error || !data?.length) return out;
+  const heads = [...new Set(data.map((r) => r.part_of))].filter((id) => id && id !== except);
+  for (const headId of heads) {
+    const { rows } = await loadJobRows({ id: headId });
+    if (!rows?.length) continue;
+    const head = rows.find((r) => !r.part_of) || rows[0];
+    const current = partsOf(rows);
+    const dayInfo = await dayInfoFor(ctx, personId, current[0].date, { exclude: rows.map((r) => r.id) });
+    const name = ctx.taskById?.get(head.task_id)?.name || 'Job';
+    for (const p of lockedClashes(current, dayInfo)) out.locked.push({ name, part: p });
+    const clash = current.slice(1).some((p) => !p.locked && (dayInfo(p.date)?.busy || []).some(([s0, e0]) => s0 < p.end && e0 > p.start));
+    if (!clash) continue;
+    const pause = head.pause_for_breaks !== false;
+    const total = totalOf(rows, dayInfo, pause);
+    const parts = editJob({ current, date: current[0].date, start: current[0].start, total, pause, dayInfo, fill });
+    const { rows: save, remove } = diffParts(rows, parts, { ...pickShared(head), qty_done: head.qty_done ?? null }, { total });
+    const res = await saveParts({ rows: save, remove });
+    if (res.error) { reportError(res.error, 'Re-flowing'); continue; }
+    out.moved.push({ headId: res.headId, before: rows, parts, name });
+  }
+  return out;
+}
+
+/** Notice after a re-flow of other jobs (with Undo); locked parts that now overlap are warned about. */
+export function reflowNotice(r, onUndo) {
+  if (r.moved.length) {
+    const what = r.moved.map((m) => `${m.name} → ${partsText(m.parts.slice(1), dayName)}`).join('; ');
+    toast(`Moved ${r.moved.length === 1 ? 'a continued job' : `${r.moved.length} continued jobs`} to fit around this: ${what}.`, 'success', [{
+      label: 'Undo', onClick: async () => { for (const m of r.moved) await restoreJob(m.before, m.headId); onUndo?.(); },
+    }]);
+  }
+  for (const l of r.locked) {
+    toast(`⚠ ${l.name}: the part set by hand on ${dayName(l.part.date)} ${fmt(l.part.start)} to ${fmt(l.part.end)} now overlaps other work — adjust it by hand.`, 'warn');
+  }
 }

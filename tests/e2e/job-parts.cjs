@@ -60,9 +60,9 @@ const sameDay = (rows) => new Set(rows.map((a) => a.work_date)).size !== rows.le
 
   // ---- A. automatic split, notice with Undo · Edit
   await newJob(pg, 'pA', D(1), '15:00', '3h');
-  ok(/continues over 2 working days/.test(await summary(pg)), 'form shows the automatic split before saving');
+  ok(/continues: 2 parts over 2 working days/.test(await summary(pg)), 'form shows the automatic split before saving');
   await save(pg);
-  ok(/Split into 2 parts: Tue 15:00–16:30 → Wed 08:30–10:00/.test(await lastToast(pg)), 'notice: "Split into 2 parts: Tue 15:00–16:30 → Wed 08:30–10:00" — ' + await lastToast(pg));
+  ok(/Split into 2 parts \(fitted into free time\): Tue 15:00 to 16:30 → Wed 08:30 to 10:00/.test(await lastToast(pg)), 'notice: "Split into 2 parts (fitted into free time): Tue 15:00 to 16:30 → Wed 08:30 to 10:00" — ' + await lastToast(pg));
   let h = heads('pA')[0];
   ok(h && txt(jobOf(h.id)) === 'Tue 15:00–16:30 · Wed 08:30–10:00' && h.work_minutes === 180 && jobOf(h.id)[1].part_of === h.id, 'saved as one job: 2 parts, total 3h on part 1');
   await toastAction(pg, 'Undo').click(); await settle(pg, 900);
@@ -103,7 +103,7 @@ const sameDay = (rows) => new Set(rows.map((a) => a.work_date)).size !== rows.le
   await chipIn(pg, 'pA', D(4)).dragTo(cellOf(pg, 'pA', D(2))); await settle(pg, 1200);
   rows = jobOf(h.id);
   ok(txt(rows) === 'Tue 15:00–16:30 · Wed 08:30–11:15', 'drag part 2 to Wed → whole job moves (Tue + Wed): ' + txt(rows));
-  ok(/Moved — Split into 2 parts: Tue 15:00–16:30 → Wed 08:30–11:15/.test(await lastToast(pg)), 'notice after the drag: ' + await lastToast(pg));
+  ok(/Moved — Split into 2 parts \(fitted into free time\): Tue 15:00 to 16:30 → Wed 08:30 to 11:15/.test(await lastToast(pg)), 'notice after the drag: ' + await lastToast(pg));
   await toastAction(pg, 'Undo').click(); await settle(pg, 1000);
   ok(txt(jobOf(h.id)) === 'Thu 15:00–16:30 · Fri 08:30–11:15', 'Undo after the drag puts both parts back');
   await week(pg);
@@ -172,7 +172,7 @@ const sameDay = (rows) => new Set(rows.map((a) => a.work_date)).size !== rows.le
 
   // ---- Settings → Planner: "Allow overtime" keeps a job on one day
   await pg.goto(BASE + '#/settings'); await pg.waitForSelector('#settings-planner select'); await settle(pg, 300);
-  await pg.locator('#settings-planner select').selectOption('overtime'); await settle(pg, 500);
+  await pg.locator('#settings-planner').getByLabel('When a job runs past finish time').selectOption('overtime'); await settle(pg, 500);
   ok(db.app_settings[0].overflow_mode === 'overtime', 'Settings → Planner: "When a job runs past finish time" saved');
   await pg.locator('#settings-planner').screenshot({ path: out + '/parts-settings.png' });
   await week(pg);

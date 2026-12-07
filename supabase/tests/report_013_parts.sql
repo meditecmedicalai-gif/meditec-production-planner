@@ -1,6 +1,6 @@
 -- =====================================================================
 -- Report: jobs over several days with duplicate, overlapping or stray parts.
--- Read-only. Run in Supabase → SQL Editor after migration 013.
+-- Read-only. Run in Supabase → SQL Editor after migrations 013 and 015.
 -- No rows = nothing to fix.
 --
 -- What to do with each row (the "fix" column):
@@ -20,11 +20,15 @@ ordered as (
   from s
 ),
 problems as (
-  -- 1. two or more parts of the same job on one day (duplicates pile-up)
-  select job, 'Two or more parts of the job on the same day' as problem, min(work_date) as on_date,
-         string_agg(coalesce(to_char(start_time, 'HH24:MI'), '?') || '–' || coalesce(to_char(end_time, 'HH24:MI'), '?'), ', ' order by start_time) as detail,
+  -- 1. two parts of the same job that overlap (duplicates pile-up). Two parts on one day
+  --    that don't overlap are fine since 015 (a part fitted around other work).
+  select a.job, 'Two parts of the job overlap' as problem, a.work_date as on_date,
+         coalesce(to_char(a.start_time, 'HH24:MI'), '?') || '–' || coalesce(to_char(a.end_time, 'HH24:MI'), '?') || ' and '
+           || coalesce(to_char(b.start_time, 'HH24:MI'), '?') || '–' || coalesce(to_char(b.end_time, 'HH24:MI'), '?') as detail,
          'clean-up (keeps part 1, else the most recently added part)' as fix
-  from s group by job, work_date having count(*) > 1
+  from s a join s b on a.job = b.job and a.id < b.id
+   and public.assignment_span(a.work_date, a.start_time, a.end_time, a.end_date)
+       && public.assignment_span(b.work_date, b.start_time, b.end_time, b.end_date)
   union all
   -- 2. a part pointing at another part instead of part 1
   select h.part_of, 'Part points at another part (not part 1)', p.work_date, null, 'clean-up'
@@ -39,10 +43,13 @@ problems as (
          'previous part ' || to_char(prev_date, 'Dy DD Mon'), 'open + Save'
   from ordered where prev_date is not null and work_date - prev_date > 7
   union all
-  -- 5. more parts than the work needs: a part that is not the last ends before midday, yet the job continues
-  select job, 'Possibly more parts than the total work time needs', work_date,
-         'this part ends ' || to_char(end_time, 'HH24:MI') || ' but the job continues', 'open + Save'
-  from ordered where next_id is not null and end_time is not null and end_time < '12:00'
+  -- 5. more parts than the work needs: a part that is not the last ends before midday, yet the job
+  --    continues — unless another of the person's jobs starts right after it (a part fitted around it)
+  select o.job, 'Possibly more parts than the total work time needs', o.work_date,
+         'this part ends ' || to_char(o.end_time, 'HH24:MI') || ' but the job continues', 'open + Save'
+  from ordered o where o.next_id is not null and o.end_time is not null and o.end_time < '12:00'
+    and not exists (select 1 from public.assignments x where x.person_id = o.person_id and x.work_date = o.work_date
+                    and coalesce(x.part_of, x.id) <> o.job and x.start_time >= o.end_time and x.start_time <= o.end_time + interval '15 minutes')
   union all
   -- 6. parts that don't share part 1's person / task / pump (changes not applied to all parts)
   select p.job, 'Part differs from part 1 (' || concat_ws(', ',
